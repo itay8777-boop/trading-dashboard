@@ -10,6 +10,17 @@
         "slippage": 2,
         "commission": 0.25
       }
+    },
+    {
+      "name": "ORB 15m מכוון (נוב' 2026) · להריץ על 15m",
+      "code": "# strategy: orb\n# Opening Range Breakout (US regular session, New York time).\n# Range:  high/low of the first RANGE_MINUTES after SESSION_OPEN.\n# Entry:  a bar closes above the range high (+BUFFER_PTS) -> long; below the low -> short.\n# Stop:   other side of the range (or STOP_PTS if > 0). Target: TARGET_RR x risk.\n# Exit:   forced flat at EXIT_TIME. One trade per day per direction.\nRANGE_MINUTES = 15     # input\nBUFFER_PTS = 0         # input\nSTOP_PTS = 0           # input\nTARGET_RR = 1.5        # input\nMIN_RANGE_PTS = 40     # input\nMAX_RANGE_PTS = 150    # input\nLAST_ENTRY_MIN = 60   # input\nALLOW_SHORT = True     # input\n# Daily regime filter: 0 = off. Longs only above a rising daily SMA(REGIME_MA), shorts only below a falling one.\nREGIME_MA = 0          # input\nREGIME_SLOPE = 10      # input\nREGIME_MODE = 1        # input\n",
+      "settings": {
+        "capital": 100000,
+        "contracts": 1,
+        "multiplier": 2,
+        "slippage": 2,
+        "commission": 0.75
+      }
     }
   ]
 }
