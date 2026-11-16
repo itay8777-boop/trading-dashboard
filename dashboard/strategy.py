@@ -61,6 +61,8 @@ RECOGNIZED_STRATEGY_INPUTS = {
     "MA_LEN": "ma_len", "TOUCH_ATR": "touch_atr", "RECLAIM_ATR": "reclaim_atr", "TOUCH_WINDOW": "touch_window",
     "STOP_ATR": "stop_atr", "MAX_BARS": "max_bars", "RTH_ONLY": "rth_only", "TARGET_RR": "target_rr",
     "STOP_PTS": "stop_pts", "ALLOW_SHORT": "allow_short", "HTF_HOURS": "htf_hours", "REGIME_MODE": "regime_mode",
+    "BE_R": "be_r", "TRAIL_R": "trail_r", "MIN_RANGE_ATR": "min_range_atr", "MAX_RANGE_ATR": "max_range_atr",
+    "MIN_RANGE_PCT": "min_range_pct", "MAX_RANGE_PCT": "max_range_pct", "ALLOW_LONG": "allow_long",
     # fib_golden (run_fib_golden_backtest)
     "SWING_BARS": "swing_bars",
     "MIN_LEG_PTS": "min_leg_pts",
@@ -1097,7 +1099,8 @@ def _simulate_signed_signals(*, times, open_, high, low, close, n,
                              commission_per_contract: float,
                              extras: list | None = None,
                              exit_slippage_amount: float | None = None, fill_mode: str = "realistic",
-                             tick_size: float = MNQ_TICK_SIZE) -> dict:
+                             tick_size: float = MNQ_TICK_SIZE,
+                             be_r: float = 0.0, trail_r: float = 0.0) -> dict:
     """הלב המשותף של המנועים המהירים: לכל אות (ממוין בזמן) מילוי בפתיחת הבר
     הבא, ואז חיפוש וקטורי של הבר הראשון שנוגע בסטופ/יעד (או יציאה כפויה ב-
     max_exit_idx - למשל סוף הסשן). עסקאות בלעדיות; dedupe_key (למשל תאריך)
@@ -1142,16 +1145,48 @@ def _simulate_signed_signals(*, times, open_, high, low, close, n,
             i_ptr += 1
             continue
         last_i = n - 1 if max_exit_idx is None else int(min(n - 1, max_exit_idx[i_ptr]))
-        seg_hi = high[fill_i + 1:last_i + 1]
-        seg_lo = low[fill_i + 1:last_i + 1]
+        seg_hi = high[fill_i:last_i + 1]   # כולל בר המילוי: נכנסנו בפתיחה, ונגיעה בסטופ/יעד אחריה קרתה באמת
+        seg_lo = low[fill_i:last_i + 1]
+        if (be_r and be_r > 0) or (trail_r and trail_r > 0):
+            # סטופ דינמי (ברייק-איבן / נגרר): לולאת נרות על משך העסקה בלבד. בכל נר קודם
+            # בודקים פגיעה בסטופ הנוכחי (פסימי), אחר כך ביעד, ורק אז מעלים את הסטופ לפי
+            # השיא שנרשם - כך הסטופ שהועלה בנר הזה תקף רק מהנר הבא.
+            risk0 = abs(entry_price - sl_level)
+            cur_sl, best, exit_i, kind = sl_level, entry_price, None, None
+            for j in range(fill_i, last_i + 1):
+                if is_long:
+                    if low[j] <= cur_sl: exit_i, kind = j, "sl"; break
+                    if high[j] >= tp_level + tp_pad: exit_i, kind = j, "tp"; break
+                    best = max(best, high[j])
+                    if be_r and be_r > 0 and best >= entry_price + be_r * risk0: cur_sl = max(cur_sl, entry_price)
+                    if trail_r and trail_r > 0: cur_sl = max(cur_sl, best - trail_r * risk0)
+                else:
+                    if high[j] >= cur_sl: exit_i, kind = j, "sl"; break
+                    if low[j] <= tp_level - tp_pad: exit_i, kind = j, "tp"; break
+                    best = min(best, low[j])
+                    if be_r and be_r > 0 and best <= entry_price - be_r * risk0: cur_sl = min(cur_sl, entry_price)
+                    if trail_r and trail_r > 0: cur_sl = min(cur_sl, best + trail_r * risk0)
+            if exit_i is not None:
+                exit_price = _exit_fill(is_long=is_long, kind=kind, level=(cur_sl if kind == "sl" else tp_level),
+                                        bar_open=float(open_[exit_i]), bar_close=float(close[exit_i]), slip=x_slip, mode=mode)
+            else:
+                exit_i = max(fill_i, last_i)
+                exit_price = _exit_fill(is_long=is_long, kind="forced", level=float(close[exit_i]),
+                                        bar_open=float(open_[exit_i]), bar_close=float(close[exit_i]), slip=x_slip, mode=mode)
+            hit_any = np.zeros(0, dtype=bool)   # מדלגים על הענפים הווקטוריים למטה
+            dynamic_done = True
+        else:
+            dynamic_done = False
         if is_long:
             hit_tp, hit_sl = seg_hi >= tp_level + tp_pad, seg_lo <= sl_level
         else:
             hit_tp, hit_sl = seg_lo <= tp_level - tp_pad, seg_hi >= sl_level
-        hit_any = hit_tp | hit_sl
-        if hit_any.size and hit_any.any():
+        if dynamic_done:
+            pass
+        elif (hit_tp | hit_sl).any():
+            hit_any = hit_tp | hit_sl
             rel = int(np.argmax(hit_any))
-            exit_i = fill_i + 1 + rel
+            exit_i = fill_i + rel
             sl_hit_here = low[exit_i] <= sl_level if is_long else high[exit_i] >= sl_level
             kind = "sl" if sl_hit_here else "tp"
             exit_price = _exit_fill(is_long=is_long, kind=kind, level=(sl_level if kind == "sl" else tp_level),
@@ -1202,10 +1237,20 @@ MIN_RANGE_PTS = 20     # input
 MAX_RANGE_PTS = 200    # input
 LAST_ENTRY_MIN = 180   # input
 ALLOW_SHORT = True     # input
+ALLOW_LONG = True      # input
 # Daily regime filter: 0 = off. Longs only above a rising daily SMA(REGIME_MA), shorts only below a falling one.
 REGIME_MA = 0          # input
 REGIME_SLOPE = 10      # input
 REGIME_MODE = 1        # input
+# Exit management: BE_R = move stop to entry after +BE_R x risk; TRAIL_R = trail stop TRAIL_R x risk behind the best price (0 = off)
+BE_R = 0               # input
+TRAIL_R = 0            # input
+# Range filter relative to yesterday's daily ATR (0 = use the point filters above)
+MIN_RANGE_ATR = 0      # input
+MAX_RANGE_ATR = 0      # input
+# Range filter as % of price (0 = off). Takes precedence over the ATR and point filters.
+MIN_RANGE_PCT = 0      # input
+MAX_RANGE_PCT = 0      # input
 """
 
 
@@ -1219,6 +1264,9 @@ def run_orb_backtest(df: pd.DataFrame, *, cash: float = 100_000.0, size: float =
                      allow_short: bool = True,
                      session_open: str = "09:30", exit_time: str = "15:55",
                      regime_ma: int = 0, regime_slope: int = 10, regime_mode: int = 1,
+                     be_r: float = 0.0, trail_r: float = 0.0,
+                     min_range_atr: float = 0.0, max_range_atr: float = 0.0,
+                     min_range_pct: float = 0.0, max_range_pct: float = 0.0, allow_long: bool = True,
                          exit_slippage_ticks: float | None = None, fill_mode: str = "realistic") -> dict:
     if df is None or len(df) < 50:
         raise StrategyCompileError("אין מספיק נרות להרצה")
@@ -1246,9 +1294,20 @@ def run_orb_backtest(df: pd.DataFrame, *, cash: float = 100_000.0, size: float =
     last_ok = pd.Series(np.where(ok_exit, pos, -1)).groupby(day_codes).transform("max").to_numpy()
     day_exit_idx = np.where(last_ok >= 0, last_ok, pos)
 
+    if float(min_range_pct) > 0 or float(max_range_pct) > 0:
+        # סינון טווח כאחוז מהמחיר (לא תלוי ברמת המחיר: 0.5% ב-2019 = 40 נק', ב-2026 = 140 נק')
+        relp = or_size / np.where(or_low > 0, or_low, np.nan) * 100.0
+        size_ok = np.isfinite(relp) & (relp >= float(min_range_pct)) & ((relp <= float(max_range_pct)) if float(max_range_pct) > 0 else True)
+    elif float(min_range_atr) > 0 or float(max_range_atr) > 0:
+        # סינון טווח יחסי לתנודתיות: טווח הפתיחה כחלק מה-ATR היומי של אתמול (לא תלוי ברמת המחיר)
+        datr = _daily_regime(df.index, close, high, low, 20, 1)["atr"]
+        rel = or_size / np.where(np.isfinite(datr) & (datr > 0), datr, np.nan)
+        size_ok = np.isfinite(rel) & (rel >= float(min_range_atr)) & ((rel <= float(max_range_atr)) if float(max_range_atr) > 0 else True)
+    else:
+        size_ok = (or_size >= float(min_range_pts)) & (or_size <= float(max_range_pts))
     window = (mod >= rng_end) & (mod < min(exit_min, rng_end + int(last_entry_min))) \
-        & np.isfinite(or_high) & (or_size >= float(min_range_pts)) & (or_size <= float(max_range_pts))
-    long_sig = window & (close > or_high + float(buffer_pts))
+        & np.isfinite(or_high) & size_ok
+    long_sig = window & (close > or_high + float(buffer_pts)) if allow_long else np.zeros(n, dtype=bool)
     short_sig = window & (close < or_low - float(buffer_pts)) if allow_short else np.zeros(n, dtype=bool)
     if int(regime_ma) > 0:
         # פילטר משטר יומי: לונג רק מעל ממוצע יומי עולה, שורט רק מתחת לממוצע יורד
@@ -1285,7 +1344,7 @@ def run_orb_backtest(df: pd.DataFrame, *, cash: float = 100_000.0, size: float =
         size=size, slippage_amount=slippage_amount, cash=cash, multiplier=multiplier,
         commission_per_contract=commission_per_contract, extras=extras,
         exit_slippage_amount=(None if exit_slippage_ticks is None else float(exit_slippage_ticks) * float(tick_size)),
-        fill_mode=fill_mode, tick_size=tick_size,
+        fill_mode=fill_mode, tick_size=tick_size, be_r=float(be_r), trail_r=float(trail_r),
     )
 
 
