@@ -1,0 +1,5 @@
+set,tests_UD+UC,REAL_flagged,GENERAL,REAL_bonferroni_survivors,REAL_surviving_shape_control,null_REAL_mean,null_REAL_max,null_REAL_95pct
+A_K2,312,0,3,0,,0.0,0,0.0
+A_K3,258,0,1,0,,0.05,2,0.0
+B_M3,317,17,2,15,0.0,0.0,0,0.0
+B_M4,296,15,4,12,0.0,0.0,0,0.0

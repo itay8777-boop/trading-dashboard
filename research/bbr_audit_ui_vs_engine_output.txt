@@ -1,0 +1,34 @@
+frame passed to the engine: 2,676,860 bars  2019-05-05 18:03:00 -> 2026-12-07 10:30:00 (ET)
+
+ENGINE CALL: {'cash': 100000.0, 'size': 1.0, 'multiplier': 2.0, 'slippage_ticks': 2.0, 'commission_per_contract': 1.0, 'market_order': True, 'near_atr': 0.5, 'near_lookback': 5, 'body_frac': 0.75, 'rsi_level': 30.0, 'rsi_on_bar_only': False, 'use_prior_drop': False, 'drop_bars': 20, 'drop_atr': 4.0, 'entry_mode': 2, 'entry_valid_bars': 3, 'stop_mode': 1, 'exit_mode': 4, 'tp_points': 30.0, 'max_hold_min': 0, 'time_exit_min': 30}
+
+engine trades total: 10369
+
+BAR BY BAR 20:00-20:15 ET, NEAR_LOOKBACK=5
+   ET    IL signal_mask valid(base) near oversold candle engine_trade_open pending_buy_stop         valid_until     stop target(trig+30) entry_fill_bar entry_px(raw)
+20:00 03:00          no          ok    Y        Y      -               YES                                                                                           
+20:01 03:01          no          ok    Y        Y      -               YES                                                                                           
+20:02 03:02          no          ok    Y        Y      -                no                                                                                           
+20:03 03:03          no          ok    Y        Y      -                no                                                                                           
+20:04 03:04          no          ok    Y        Y      -                no                                                                                           
+20:05 03:05          no          ok    Y        Y      -                no                                                                                           
+20:06 03:06         YES          ok    Y        Y      Y                no         26646.75 20:09 ET (03:09 IL)  26620.5        26676.75          20:07      26646.75
+20:07 03:07          no          ok    -        Y      Y               YES                                                                                           
+20:08 03:08          no          ok    -        Y      -               YES                                                                                           
+20:09 03:09          no          ok    -        Y      -                no                                                                                           
+20:10 03:10          no          ok    -        Y      -                no                                                                                           
+20:11 03:11          no          ok    -        Y      -                no                                                                                           
+20:12 03:12          no          ok    -        Y      -                no                                                                                           
+20:13 03:13          no          ok    -        Y      -                no                                                                                           
+20:14 03:14          no          ok    -        -      -                no                                                                                           
+20:15 03:15          no          ok    -        -      -                no                                                                                           
+
+ENGINE TRADE LIST around the time (entries 2026-12-06 18:00 .. 2026-12-07 end), times ET / Israel:
+         RevBarTime           EntryTime  EntryPrice            ExitTime  ExitPrice ExitReason   PnL  StopDistPts  HoldMin
+12-06 19:59 / 02:59 12-06 20:00 / 03:00    26825.00 12-06 20:01 / 03:01   26789.00       STOP -74.0        35.00      1.0
+12-06 20:06 / 03:06 12-06 20:07 / 03:07    26647.25 12-06 20:08 / 03:08   26676.25     TARGET  56.0        26.25      1.0
+12-07 05:03 / 12:03 12-07 05:04 / 12:04    26825.25 12-07 05:05 / 12:05   26808.75       STOP -35.0        15.50      1.0
+12-07 08:41 / 15:41 12-07 08:42 / 15:42    26628.75 12-07 08:44 / 15:44   26610.25       STOP -39.0        17.50      2.0
+
+20:06 signal: buy stop 26646.75, fill bar 20:07 at 26646.75, stop 26620.5, target 26676.75
+  first bar with high >= target: 12-06 20:08 ET high 26693.25

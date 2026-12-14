@@ -1,0 +1,7 @@
+STOP,TRAIL_ACTIVATE,ranges_formed,breakouts,failures,low_breaks,no_follow_through,trades_taken,unresolved_at_data_end,ambiguous_entry_bar_fills
+RL,10,32231,7736,8041,16454,3239,4497,0,2
+RL,15,29863,7127,7459,15277,2971,4156,0,2
+RL,20,28006,6682,6983,14341,2793,3889,0,3
+low_B,10,39883,9568,9957,20358,4063,5505,0,378
+low_B,15,38813,9237,9672,19904,3901,5336,0,371
+low_B,20,37705,8964,9372,19369,3783,5181,0,360

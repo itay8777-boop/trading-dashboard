@@ -40,3 +40,32 @@ strategies.json
 *.pem
 *.key
 .streamlit/secrets.toml
+
+# --- Added for the GitHub share (data / snapshots / backups / big files are NOT source) ---
+data_cache/
+*.parquet
+*.pkl
+*.dbn
+*.zst
+backups*/
+backups_gitignore_*.bak
+.venv/
+__pycache__/
+*.log
+*.log.*
+*.log*
+.env
+.env.*
+# frozen 1-minute snapshot used by the research scripts (44 MB parquet, also covered by *.parquet)
+research/_mnq_1m_snapshot_first_hour_addon.parquet
+# data CSVs over 5 MB (research outputs - regenerate with the scripts)
+research/compression_breakout_15m_boxes.csv
+research/compression_breakout_1h_boxes.csv
+research/cup_handle_v3_1m_patterns.csv
+research/cup_handle_v3_5m_patterns.csv
+research/sma20_base_cross_events.csv
+research/sma20_turn_cross_events.csv
+research/vwap_band2_breaks_events.csv
+research/weinstein_stage_test_events.csv
+# data_cache is a symlink in this worktree - a trailing-slash pattern does not match a symlink
+data_cache

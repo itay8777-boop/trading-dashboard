@@ -1,0 +1,364 @@
+
+============================================================================================================================================
+1. DATA (frozen snapshot, vault: index < 2024-01-01 only)
+============================================================================================================================================
+1m bars loaded: 1,638,873   2019-05-05 18:03:00 -> 2023-12-29 16:59:00
+15m buckets: 109,607  valid (>= 12/15 one-minute bars): 109,203
+roll dates (<= 2023): 19   bars on a roll date (excluded as event/control): 1,790
+
+============================================================================================================================================
+2. EVENTS
+============================================================================================================================================
+         events  raw_candidates(A:before declustering)
+A_K2_up     814                                    897
+A_K2_dn    1049                                   1211
+A_K3_up     257                                    264
+A_K3_dn     356                                    381
+B_M3_up    2123                                   2160
+B_M3_dn    2073                                   2099
+B_M4_up    1032                                   1056
+B_M4_dn    1066                                   1077
+
+ATR15 (points) by year, what 50 MNQ points equals in ATR15, and number of events per year:
+      ATR15_median_pts  ATR15_mean_pts   bars  50pts_in_ATR15(median)  50pts_in_ATR15(mean)  A_K2_up  A_K2_dn  A_K3_up  A_K3_dn  B_M3_up  B_M3_dn  B_M4_up  B_M4_dn
+year                                                                                                                                                               
+2019            9.1943         10.2896  15195                  5.4382                4.8593      124      172       47       57      315      303      155      160
+2020           20.9839         25.1165  23257                  2.3828                1.9907      145      206       32       63      413      390      182      199
+2021           18.5182         21.1857  23565                  2.7000                2.3601      178      220       53       81      452      416      219      213
+2022           29.4034         32.7496  23609                  1.7005                1.5267      190      226       61       78      442      482      215      237
+2023           17.8735         20.5055  23563                  2.7974                2.4384      177      225       64       77      501      482      261      257
+
+controls (exact (period, 15-min-slot) matching; ratio = controls per event):
+      ratio_used_UP  ratio_used_DOWN       n_UP  n_CTRL_UP     n_DOWN  n_CTRL_DOWN  n_shape_ctrl  max_slot_share_mismatch_UP_vs_CTRL
+A_K2         3.4640           3.7328   814.0000 2,787.0000 1,049.0000   3,898.0000           NaN                              0.0025
+A_K3         7.4000           8.3385   257.0000 1,878.0000   356.0000   2,941.0000           NaN                              0.0078
+B_M3         1.0579           1.2108 2,123.0000 2,229.0000 2,073.0000   2,502.0000      145.0000                              0.0007
+B_M4         1.6852           1.8496 1,032.0000 1,739.0000 1,066.0000   1,983.0000      108.0000                              0.0003
+
+============================================================================================================================================
+3. FEATURES (all measured with data strictly before the start bar, except the flagged concurrent one)
+============================================================================================================================================
+85 features (50 yes/no, 35 numeric)
+TIME          48
+STRUCTURE     17
+MACRO         12
+VOLUME         3
+VOLATILITY     3
+SESSION        2
+
+============================================================================================================================================
+4. ANALYSIS 1 - UP vs DOWN vs CONTROL for every feature, split by period
+============================================================================================================================================
+tests run in Analysis 1 (UP-DOWN, UP-CTRL, DOWN-CTRL x feature x period x set): 2,082
+nominal false positives at p<0.05: 104  (in 2,082 tests)
+
+running label-shuffle null (40 permutations x 4 sets) ...
+
+FEATURE CLASSIFICATION per event set (REAL = rise-specific & consistent; GENERAL = big-moves-in-general):
+
+--- A_K2: UP n(p1/p2)= [447, 367]  DOWN n= [598, 451]  CTRL n= [1536, 1251]
+REAL: none
+GENERAL (3): atr15_pct_vs_20d_same_slot, bb_width_pct_vs_20d_same_slot, start_within30min_after_any_release
+
+--- A_K3: UP n(p1/p2)= [132, 125]  DOWN n= [201, 155]  CTRL n= [971, 907]
+REAL: none
+GENERAL (1): start_within30min_after_any_release
+
+--- B_M3: UP n(p1/p2)= [1180, 943]  DOWN n= [1109, 964]  CTRL n= [1242, 987]
+REAL (UP differs from BOTH DOWN and CONTROL, same direction, both periods):
+                     feature     group class  bonferroni_survivor survives_shape_control(B only)  dir_vs_CTRL  stat_UP_p1  stat_DOWN_p1  stat_CTRL_p1  stat_UP_p2  stat_DOWN_p2  stat_CTRL_p2
+           dist_EMA20_in_ATR STRUCTURE  REAL                 True                          False           -1     -0.4597        0.4692        0.2636     -0.5673        0.4825        0.1018
+           dist_SMA20_in_ATR STRUCTURE  REAL                 True                          False           -1     -0.5102        0.4807        0.2476     -0.5877        0.5053        0.0980
+    dist_session_VWAP_in_ATR STRUCTURE  REAL                 True                          False           -1     -0.3500        0.6722        0.5632     -0.5280        0.6350        0.1432
+pos_in_day_range_so_far(0-1) STRUCTURE  REAL                 True                          False           -1      0.4665        0.6758        0.6279      0.3960        0.6420        0.5318
+ dist_day_high_so_far_in_ATR STRUCTURE  REAL                 True                          False           -1     -3.1674       -1.9878       -2.2303     -3.0132       -1.8022       -2.5300
+  dist_day_low_so_far_in_ATR STRUCTURE  REAL                 True                          False           -1      2.5276        3.7025        3.7154      2.0099        3.1593        2.8954
+    dist_prevRTH_high_in_ATR STRUCTURE  REAL                 True                          False           -1     -3.9137       -2.6707       -2.7402     -5.6066       -4.0902       -4.3368
+     dist_prevRTH_low_in_ATR STRUCTURE  REAL                False                          False           -1      5.7041        7.2675        6.9431      5.2606        6.3888        6.4531
+   dist_prevRTH_close_in_ATR STRUCTURE  REAL                False                          False           -1      0.0365        1.2357        1.1930     -0.6204        0.5975        0.1725
+  dist_overnight_high_in_ATR STRUCTURE  REAL                 True                          False           -1     -3.0495       -1.9220       -2.1454     -2.9288       -1.7676       -2.4407
+   dist_overnight_low_in_ATR STRUCTURE  REAL                 True                          False           -1      2.4863        3.5705        3.6651      1.9026        3.0019        2.8427
+     return_last4bars_in_ATR STRUCTURE  REAL                 True                          False           -1     -0.5168        0.4564        0.2188     -0.6036        0.5459        0.0064
+    return_last16bars_in_ATR STRUCTURE  REAL                 True                          False           -1     -0.5812        0.5442        0.4294     -0.6187        0.5872        0.0584
+       consecutive_down_bars STRUCTURE  REAL                 True                          False            1      1.0000        0.0000        0.0000      1.0000        0.0000        1.0000
+         consecutive_up_bars STRUCTURE  REAL                 True                          False           -1      0.0000        1.0000        1.0000      0.0000        1.0000        0.0000
+                   RSI14_15m STRUCTURE  REAL                 True                          False           -1     46.5184       54.7633       52.8686     45.6539       54.4297       51.0920
+prev_bar_close_location(0-1) STRUCTURE  REAL                 True                          False           -1      0.2791        0.7557        0.5238      0.2661        0.7391        0.5106
+GENERAL (2): bb_width_pct_vs_20d_same_slot, start_within30min_after_any_release
+
+--- B_M4: UP n(p1/p2)= [556, 476]  DOWN n= [572, 494]  CTRL n= [937, 802]
+REAL (UP differs from BOTH DOWN and CONTROL, same direction, both periods):
+                     feature     group class  bonferroni_survivor survives_shape_control(B only)  dir_vs_CTRL  stat_UP_p1  stat_DOWN_p1  stat_CTRL_p1  stat_UP_p2  stat_DOWN_p2  stat_CTRL_p2
+           dist_EMA20_in_ATR STRUCTURE  REAL                 True                          False           -1     -0.3540        0.4827        0.1892     -0.4002        0.5080        0.0516
+           dist_SMA20_in_ATR STRUCTURE  REAL                 True                          False           -1     -0.4326        0.4998        0.2015     -0.3896        0.5883        0.1045
+    dist_session_VWAP_in_ATR STRUCTURE  REAL                 True                          False           -1     -0.2305        0.6507        0.4531     -0.4832        0.7026        0.1496
+pos_in_day_range_so_far(0-1) STRUCTURE  REAL                 True                          False           -1      0.5004        0.6764        0.6169      0.4218        0.6633        0.5478
+ dist_day_high_so_far_in_ATR STRUCTURE  REAL                False                          False           -1     -3.1329       -2.0492       -2.4785     -2.9565       -1.7865       -2.4733
+  dist_day_low_so_far_in_ATR STRUCTURE  REAL                 True                          False           -1      2.9735        3.8978        3.6168      2.2126        3.4032        3.0045
+   dist_prevRTH_close_in_ATR STRUCTURE  REAL                False                          False           -1      0.4346        1.5841        1.1848     -0.5783        0.7798        0.0830
+  dist_overnight_high_in_ATR STRUCTURE  REAL                False                          False           -1     -3.0754       -2.0004       -2.4335     -2.9288       -1.7364       -2.4085
+   dist_overnight_low_in_ATR STRUCTURE  REAL                 True                          False           -1      2.9097        3.8097        3.5454      2.1249        3.2322        2.9013
+     return_last4bars_in_ATR STRUCTURE  REAL                 True                          False           -1     -0.5213        0.5177        0.1379     -0.5541        0.5114        0.0488
+    return_last16bars_in_ATR STRUCTURE  REAL                 True                          False           -1     -0.4212        0.6712        0.2731     -0.4736        0.6903        0.1653
+       consecutive_down_bars STRUCTURE  REAL                 True                          False            1      1.0000        0.0000        0.0000      1.0000        0.0000        1.0000
+         consecutive_up_bars STRUCTURE  REAL                 True                          False           -1      0.0000        1.0000        1.0000      0.0000        1.0000        0.0000
+                   RSI14_15m STRUCTURE  REAL                 True                          False           -1     47.6982       54.7827       52.2802     46.5670       54.6763       50.7347
+prev_bar_close_location(0-1) STRUCTURE  REAL                 True                          False           -1      0.3000        0.7347        0.5204      0.2759        0.7002        0.5083
+GENERAL (4): atr15_pct_vs_20d_same_slot, bb_width_pct_vs_20d_same_slot, VIX_percentile_252d, start_within30min_after_any_release
+
+============================================================================================================================================
+5. GOAL 1 - ANTICIPATE: P(a big rise STARTS within the next hour) by feature bucket, lift vs base rate
+============================================================================================================================================
+Bucket = quintile of the whole valid population (yes/no features: 0 / 1). lift = P(bucket)/base-rate, per period.
+INTERESTING needs lift_up >= 1.5 in BOTH periods (>= 30 events each) AND drop lift excess (lift_dn-1) < 0.5 x rise lift excess (lift_up-1) in both periods.
+
+--- A_K2: base rate of a RISE starting in the next hour: p1=0.0293 p2=0.0325   DROP: p1=0.0394 p2=0.0401
+    candidate buckets tested: 265   INTERESTING (observed): 0   circular-shift null: mean 0.0  95th pct 0  max 2
+    (no REAL-flagged features in Analysis 1, so nothing to anticipate with; top interesting buckets of ANY feature shown for completeness)
+    INTERESTING buckets (any feature): none
+
+--- A_K3: base rate of a RISE starting in the next hour: p1=0.0087 p2=0.0110   DROP: p1=0.0132 p2=0.0138
+    candidate buckets tested: 265   INTERESTING (observed): 0   circular-shift null: mean 0.2  95th pct 1  max 3
+    (no REAL-flagged features in Analysis 1, so nothing to anticipate with; top interesting buckets of ANY feature shown for completeness)
+    INTERESTING buckets (any feature): none
+
+--- B_M3: base rate of a RISE starting in the next hour: p1=0.0798 p2=0.0838   DROP: p1=0.0748 p2=0.0852
+    candidate buckets tested: 265   INTERESTING (observed): 1   circular-shift null: mean 0.0  95th pct 0  max 0
+    buckets of the REAL-flagged features:
+                     feature  bucket  interesting  n_bars_p1  n_bars_p2  rise_events_p1  rise_events_p2  P_rise_p1  P_rise_p2  lift_rise_p1  lift_rise_p2  lift_drop_p1  lift_drop_p2 analysis1_class
+           dist_EMA20_in_ATR       0        False      10706       9532            1203            1042     0.1124     0.1093        1.4077        1.3037        1.1045        0.9568            REAL
+           dist_EMA20_in_ATR       1        False      11136       9101             939             734     0.0843     0.0807        1.0563        0.9619        0.9311        0.9725            REAL
+           dist_EMA20_in_ATR       2        False      11266       8971             864             693     0.0767     0.0772        0.9608        0.9213        1.0164        0.9826            REAL
+           dist_EMA20_in_ATR       3        False      11774       8463             876             666     0.0744     0.0787        0.9321        0.9385        1.0270        0.9529            REAL
+           dist_EMA20_in_ATR       4        False      12173       8065             691             600     0.0568     0.0744        0.7111        0.8873        0.9451        1.1935            REAL
+           dist_SMA20_in_ATR       0        False      10872       9366            1203            1012     0.1107     0.1081        1.3862        1.2886        1.1122        0.9613            REAL
+           dist_SMA20_in_ATR       1        False      11176       9061             950             739     0.0850     0.0816        1.0649        0.9727        0.9517        0.9677            REAL
+           dist_SMA20_in_ATR       2        False      11267       8970             883             705     0.0784     0.0786        0.9818        0.9373        1.0175        1.0050            REAL
+           dist_SMA20_in_ATR       3        False      11612       8625             825             668     0.0710     0.0774        0.8901        0.9237        1.0080        0.9404            REAL
+           dist_SMA20_in_ATR       4        False      12128       8110             712             611     0.0587     0.0753        0.7355        0.8985        0.9353        1.1810            REAL
+    dist_session_VWAP_in_ATR       0        False      10681       9558            1210            1115     0.1133     0.1167        1.4192        1.3913        1.2122        1.1028            REAL
+    dist_session_VWAP_in_ATR       1        False      11111       9127             845             675     0.0761     0.0740        0.9527        0.8820        0.8213        0.8977            REAL
+    dist_session_VWAP_in_ATR       2        False      11017       9222             633             514     0.0575     0.0557        0.7198        0.6647        0.7641        0.7268            REAL
+    dist_session_VWAP_in_ATR       3        False      11754       8484             900             713     0.0766     0.0840        0.9592        1.0023        1.0322        1.0764            REAL
+    dist_session_VWAP_in_ATR       4        False      12498       7741             989             718     0.0791     0.0928        0.9913        1.1062        1.1696        1.2798            REAL
+pos_in_day_range_so_far(0-1)       0        False       9827       9708             958             919     0.0975     0.0947        1.2213        1.1290        0.9994        0.8960            REAL
+pos_in_day_range_so_far(0-1)       1        False      10742       8791             906             769     0.0843     0.0875        1.0566        1.0433        1.0113        1.0415            REAL
+pos_in_day_range_so_far(0-1)       2        False      10975       8560             963             801     0.0877     0.0936        1.0992        1.1160        1.0701        1.1615            REAL
+pos_in_day_range_so_far(0-1)       3        False      11680       7853            1012             711     0.0866     0.0905        1.0854        1.0798        1.1165        1.0777            REAL
+pos_in_day_range_so_far(0-1)       4        False      11841       7696             712             532     0.0601     0.0691        0.7533        0.8244        0.9648        1.0478            REAL
+ dist_day_high_so_far_in_ATR       0        False      10517       9018            1209            1013     0.1150     0.1123        1.4401        1.3397        1.2832        1.1624            REAL
+ dist_day_high_so_far_in_ATR       1        False      11276       8258            1187             912     0.1053     0.1104        1.3188        1.3171        1.2063        1.2736            REAL
+ dist_day_high_so_far_in_ATR       2        False      11185       8350             949             775     0.0848     0.0928        1.0629        1.1069        1.0309        1.0698            REAL
+ dist_day_high_so_far_in_ATR       3        False      11119       8415             767             631     0.0690     0.0750        0.8642        0.8943        0.8712        0.8662            REAL
+ dist_day_high_so_far_in_ATR       4        False      10968       8567             439             401     0.0400     0.0468        0.5014        0.5582        0.7821        0.8289            REAL
+  dist_day_low_so_far_in_ATR       0        False       9363      10172             699             744     0.0747     0.0731        0.9353        0.8723        0.6935        0.6047            REAL
+  dist_day_low_so_far_in_ATR       1        False      10481       9053             746             683     0.0712     0.0754        0.8917        0.8998        0.9408        0.9452            REAL
+  dist_day_low_so_far_in_ATR       2        False      10817       8718             860             791     0.0795     0.0907        0.9960        1.0821        0.9845        1.2024            REAL
+  dist_day_low_so_far_in_ATR       3        False      11442       8092            1034             853     0.0904     0.1054        1.1321        1.2572        1.1818        1.3229            REAL
+  dist_day_low_so_far_in_ATR       4        False      12962       6573            1212             661     0.0935     0.1006        1.1714        1.1993        1.2628        1.2822            REAL
+    dist_prevRTH_high_in_ATR       0        False       8936      11297             951            1175     0.1064     0.1040        1.3332        1.2404        1.1947        1.1804            REAL
+    dist_prevRTH_high_in_ATR       1        False      11116       9117             904             823     0.0813     0.0903        1.0188        1.0766        0.9628        0.9682            REAL
+    dist_prevRTH_high_in_ATR       2        False      11274       8959             839             571     0.0744     0.0637        0.9323        0.7601        0.9564        0.7874            REAL
+    dist_prevRTH_high_in_ATR       3        False      11881       8352             846             625     0.0712     0.0748        0.8920        0.8925        0.9233        0.9444            REAL
+    dist_prevRTH_high_in_ATR       4        False      13826       6407            1033             541     0.0747     0.0844        0.9360        1.0070        1.0205        1.1505            REAL
+     dist_prevRTH_low_in_ATR       0        False      10558       9675             966             870     0.0915     0.0899        1.1462        1.0724        0.9479        0.9439            REAL
+     dist_prevRTH_low_in_ATR       1        False      11167       9066             730             631     0.0654     0.0696        0.8189        0.8301        0.7550        0.9219            REAL
+     dist_prevRTH_low_in_ATR       2        False      11877       8356             847             636     0.0713     0.0761        0.8934        0.9077        0.9652        0.9075            REAL
+     dist_prevRTH_low_in_ATR       3        False      11703       8530             942             772     0.0805     0.0905        1.0084        1.0794        1.0983        1.0321            REAL
+     dist_prevRTH_low_in_ATR       4        False      11728       8505            1088             826     0.0928     0.0971        1.1622        1.1583        1.2350        1.2463            REAL
+   dist_prevRTH_close_in_ATR       0        False      10316       9917            1033             972     0.1001     0.0980        1.2545        1.1689        1.1165        1.0534            REAL
+   dist_prevRTH_close_in_ATR       1        False      10734       9499             854             762     0.0796     0.0802        0.9967        0.9567        0.9050        0.9527            REAL
+   dist_prevRTH_close_in_ATR       2        False      10801       9432             706             585     0.0654     0.0620        0.8189        0.7397        0.8486        0.7940            REAL
+   dist_prevRTH_close_in_ATR       3        False      11807       8426             828             703     0.0701     0.0834        0.8785        0.9950        0.9280        1.0950            REAL
+   dist_prevRTH_close_in_ATR       4        False      13375       6858            1152             713     0.0861     0.1040        1.0790        1.2399        1.1878        1.2050            REAL
+  dist_overnight_high_in_ATR       0        False      11028       9211            1282            1034     0.1162     0.1123        1.4563        1.3388        1.2988        1.1915            REAL
+  dist_overnight_high_in_ATR       1        False      11755       8483            1214             944     0.1033     0.1113        1.2938        1.3272        1.2060        1.2855            REAL
+  dist_overnight_high_in_ATR       2        False      11625       8614             998             790     0.0858     0.0917        1.0755        1.0938        0.9770        1.0574            REAL
+  dist_overnight_high_in_ATR       3        False      11470       8768             654             577     0.0570     0.0658        0.7143        0.7848        0.8166        0.7631            REAL
+  dist_overnight_high_in_ATR       4        False      11183       9056             429             390     0.0384     0.0431        0.4806        0.5136        0.7169        0.7505            REAL
+   dist_overnight_low_in_ATR       0        False       9883      10356             646             653     0.0654     0.0631        0.8189        0.7520        0.5949        0.5486            REAL
+   dist_overnight_low_in_ATR       1        False      10819       9419             677             644     0.0626     0.0684        0.7839        0.8154        0.8176        0.8200            REAL
+   dist_overnight_low_in_ATR       2        False      11178       9061             887             830     0.0794     0.0916        0.9941        1.0925        1.0113        1.1763            REAL
+   dist_overnight_low_in_ATR       3        False      11792       8446            1099             918     0.0932     0.1087        1.1676        1.2963        1.1852        1.3536            REAL
+   dist_overnight_low_in_ATR       4        False      13389       6850            1268             690     0.0947     0.1007        1.1864        1.2013        1.2873        1.3109            REAL
+     return_last4bars_in_ATR       0         True      10452       8786            1329            1127     0.1272     0.1283        1.5929        1.5298        1.1480        1.1463            REAL
+     return_last4bars_in_ATR       1        False      10793       8444             894             660     0.0828     0.0782        1.0377        0.9322        0.9768        0.8911            REAL
+     return_last4bars_in_ATR       2        False      10861       8377             751             565     0.0691     0.0674        0.8662        0.8044        0.9288        0.8323            REAL
+     return_last4bars_in_ATR       3        False      10972       8265             754             598     0.0687     0.0724        0.8609        0.8629        0.9718        0.9473            REAL
+     return_last4bars_in_ATR       4        False      11010       8228             795             779     0.0722     0.0947        0.9046        1.1291        1.1917        1.4394            REAL
+    return_last16bars_in_ATR       0        False       8694       7569            1012             851     0.1164     0.1124        1.4582        1.3409        1.1865        1.1181            REAL
+    return_last16bars_in_ATR       1        False       8798       7465             916             838     0.1041     0.1123        1.3043        1.3388        1.2089        1.2799            REAL
+    return_last16bars_in_ATR       2        False       9037       7226             947             740     0.1048     0.1024        1.3128        1.2213        1.2124        1.1875            REAL
+    return_last16bars_in_ATR       3        False       9183       7080             821             701     0.0894     0.0990        1.1200        1.1808        1.2470        1.2617            REAL
+    return_last16bars_in_ATR       4        False       9600       6664             664             570     0.0692     0.0855        0.8665        1.0201        0.9993        1.1854            REAL
+       consecutive_down_bars       1        False      29814      22631            1948            1607     0.0653     0.0710        0.8185        0.8469        1.1092        1.1411            REAL
+       consecutive_down_bars       2        False      14722      11321            1304            1041     0.0886     0.0920        1.1096        1.0967        0.8658        0.8627            REAL
+       consecutive_down_bars       3        False      12525      10180            1325            1087     0.1058     0.1068        1.3253        1.2735        0.9121        0.8729            REAL
+         consecutive_up_bars       1        False      28060      21945            2703            2165     0.0963     0.0987        1.2068        1.1766        0.8914        0.8660            REAL
+         consecutive_up_bars       2        False      14823      11329            1018             808     0.0687     0.0713        0.8604        0.8506        1.1078        1.0952            REAL
+         consecutive_up_bars       3        False      14178      10858             856             762     0.0604     0.0702        0.7564        0.8370        1.1149        1.2032            REAL
+                   RSI14_15m       0        False      10582       9657            1120            1005     0.1058     0.1041        1.3259        1.2412        1.0745        0.9432            REAL
+                   RSI14_15m       1        False      11062       9176             963             761     0.0871     0.0829        1.0906        0.9891        0.9590        1.0003            REAL
+                   RSI14_15m       2        False      11395       8843             899             703     0.0789     0.0795        0.9884        0.9481        1.0307        1.0301            REAL
+                   RSI14_15m       3        False      11767       8471             882             684     0.0750     0.0807        0.9390        0.9630        1.0288        0.9797            REAL
+                   RSI14_15m       4        False      12254       7985             713             582     0.0582     0.0729        0.7289        0.8693        0.9312        1.0996            REAL
+prev_bar_close_location(0-1)       0        False      11058       9181            1192            1027     0.1078     0.1119        1.3504        1.3341        0.7854        0.7607            REAL
+prev_bar_close_location(0-1)       1        False      11408       8748            1069             840     0.0937     0.0960        1.1739        1.1452        0.8819        0.9017            REAL
+prev_bar_close_location(0-1)       2        False      11637       8682             918             697     0.0789     0.0803        0.9883        0.9575        1.0012        0.9802            REAL
+prev_bar_close_location(0-1)       3        False      11559       8676             748             613     0.0647     0.0707        0.8107        0.8426        1.1201        1.1229            REAL
+prev_bar_close_location(0-1)       4        False      11398       8845             650             558     0.0570     0.0631        0.7144        0.7524        1.2180        1.2833            REAL
+    INTERESTING buckets (any feature):
+                feature  bucket  interesting  n_bars_p1  n_bars_p2  rise_events_p1  rise_events_p2  P_rise_p1  P_rise_p2  lift_rise_p1  lift_rise_p2  lift_drop_p1  lift_drop_p2 analysis1_class
+return_last4bars_in_ATR       0         True      10452       8786            1329            1127     0.1272     0.1283        1.5929        1.5298        1.1480        1.1463            REAL
+
+--- B_M4: base rate of a RISE starting in the next hour: p1=0.0378 p2=0.0424   DROP: p1=0.0388 p2=0.0437
+    candidate buckets tested: 265   INTERESTING (observed): 1   circular-shift null: mean 0.0  95th pct 0  max 1
+    buckets of the REAL-flagged features:
+                     feature  bucket  interesting  n_bars_p1  n_bars_p2  rise_events_p1  rise_events_p2  P_rise_p1  P_rise_p2  lift_rise_p1  lift_rise_p2  lift_drop_p1  lift_drop_p2 analysis1_class
+           dist_EMA20_in_ATR       0        False      10706       9532             521             487     0.0487     0.0511        1.2882        1.2048        1.0241        0.9016            REAL
+           dist_EMA20_in_ATR       1        False      11136       9101             449             372     0.0403     0.0409        1.0673        0.9639        0.9406        0.9669            REAL
+           dist_EMA20_in_ATR       2        False      11266       8971             428             354     0.0380     0.0395        1.0057        0.9305        1.0763        0.9606            REAL
+           dist_EMA20_in_ATR       3        False      11774       8463             413             364     0.0351     0.0430        0.9286        1.0143        1.0233        0.9129            REAL
+           dist_EMA20_in_ATR       4        False      12173       8065             353             313     0.0290     0.0388        0.7677        0.9152        0.9643        1.3349            REAL
+           dist_SMA20_in_ATR       0        False      10872       9366             534             483     0.0491     0.0516        1.3002        1.2161        1.0133        0.9054            REAL
+           dist_SMA20_in_ATR       1        False      11176       9061             462             361     0.0413     0.0398        1.0943        0.9395        0.9464        0.9788            REAL
+           dist_SMA20_in_ATR       2        False      11267       8970             411             359     0.0365     0.0400        0.9657        0.9438        1.0762        0.9224            REAL
+           dist_SMA20_in_ATR       3        False      11612       8625             395             366     0.0340     0.0424        0.9005        1.0007        1.0442        0.9328            REAL
+           dist_SMA20_in_ATR       4        False      12128       8110             362             321     0.0298     0.0396        0.7901        0.9334        0.9487        1.3359            REAL
+    dist_session_VWAP_in_ATR       0        False      10681       9558             503             542     0.0471     0.0567        1.2466        1.3372        1.1497        1.0427            REAL
+    dist_session_VWAP_in_ATR       1        False      11111       9127             400             327     0.0360     0.0358        0.9530        0.8449        0.8475        0.8890            REAL
+    dist_session_VWAP_in_ATR       2        False      11017       9222             302             252     0.0274     0.0273        0.7257        0.6444        0.7494        0.6791            REAL
+    dist_session_VWAP_in_ATR       3        False      11754       8484             434             371     0.0369     0.0437        0.9774        1.0312        0.9592        1.0346            REAL
+    dist_session_VWAP_in_ATR       4        False      12498       7741             529             398     0.0423     0.0514        1.1205        1.2124        1.2901        1.4705            REAL
+pos_in_day_range_so_far(0-1)       0        False       9827       9708             377             424     0.0384     0.0437        1.0156        1.0299        0.8873        0.8688            REAL
+pos_in_day_range_so_far(0-1)       1        False      10742       8791             429             392     0.0399     0.0446        1.0572        1.0515        1.0399        0.9594            REAL
+pos_in_day_range_so_far(0-1)       2        False      10975       8560             475             401     0.0433     0.0468        1.1457        1.1047        1.1072        1.1162            REAL
+pos_in_day_range_so_far(0-1)       3        False      11680       7853             521             378     0.0446     0.0481        1.1808        1.1351        1.1199        1.1351            REAL
+pos_in_day_range_so_far(0-1)       4        False      11841       7696             354             295     0.0299     0.0383        0.7914        0.9039        1.0022        1.1732            REAL
+ dist_day_high_so_far_in_ATR       0        False      10517       9018             543             504     0.0516     0.0559        1.3668        1.3179        1.2633        1.1406            REAL
+ dist_day_high_so_far_in_ATR       1        False      11276       8258             573             458     0.0508     0.0555        1.3452        1.3079        1.2286        1.2483            REAL
+ dist_day_high_so_far_in_ATR       2        False      11185       8350             485             389     0.0434     0.0466        1.1479        1.0986        1.0587        1.0293            REAL
+ dist_day_high_so_far_in_ATR       3        False      11119       8415             364             322     0.0327     0.0383        0.8666        0.9024        0.9072        0.9154            REAL
+ dist_day_high_so_far_in_ATR       4        False      10968       8567             191             217     0.0174     0.0253        0.4610        0.5973        0.7221        0.8725            REAL
+  dist_day_low_so_far_in_ATR       0        False       9363      10172             265             335     0.0283     0.0329        0.7492        0.7766        0.5814        0.5303            REAL
+  dist_day_low_so_far_in_ATR       1        False      10481       9053             313             336     0.0299     0.0371        0.7906        0.8752        0.8541        0.8736            REAL
+  dist_day_low_so_far_in_ATR       2        False      10817       8718             393             388     0.0363     0.0445        0.9618        1.0495        0.9898        1.1798            REAL
+  dist_day_low_so_far_in_ATR       3        False      11442       8092             530             454     0.0463     0.0561        1.2262        1.3230        1.2288        1.3502            REAL
+  dist_day_low_so_far_in_ATR       4        False      12962       6573             655             377     0.0505     0.0574        1.3377        1.3525        1.3753        1.4988            REAL
+   dist_prevRTH_close_in_ATR       0        False      10316       9917             475             496     0.0460     0.0500        1.2189        1.1794        1.0604        0.9911            REAL
+   dist_prevRTH_close_in_ATR       1        False      10734       9499             348             381     0.0324     0.0401        0.8582        0.9458        0.9133        0.8639            REAL
+   dist_prevRTH_close_in_ATR       2        False      10801       9432             298             298     0.0276     0.0316        0.7304        0.7451        0.7405        0.7755            REAL
+   dist_prevRTH_close_in_ATR       3        False      11807       8426             414             344     0.0351     0.0408        0.9282        0.9627        1.0226        1.2451            REAL
+   dist_prevRTH_close_in_ATR       4        False      13375       6858             629             371     0.0470     0.0541        1.2449        1.2757        1.2364        1.2632            REAL
+  dist_overnight_high_in_ATR       0        False      11028       9211             573             522     0.0520     0.0567        1.3755        1.3364        1.2960        1.1762            REAL
+  dist_overnight_high_in_ATR       1        False      11755       8483             602             486     0.0512     0.0573        1.3557        1.3510        1.2422        1.2637            REAL
+  dist_overnight_high_in_ATR       2        False      11625       8614             499             390     0.0429     0.0453        1.1363        1.0677        0.9876        1.0110            REAL
+  dist_overnight_high_in_ATR       3        False      11470       8768             312             292     0.0272     0.0333        0.7201        0.7853        0.7962        0.8212            REAL
+  dist_overnight_high_in_ATR       4        False      11183       9056             182             200     0.0163     0.0221        0.4308        0.5208        0.7013        0.7774            REAL
+   dist_overnight_low_in_ATR       0        False       9883      10356             237             271     0.0240     0.0262        0.6348        0.6171        0.5012        0.4127            REAL
+   dist_overnight_low_in_ATR       1        False      10819       9419             285             316     0.0263     0.0335        0.6973        0.7911        0.7273        0.7790            REAL
+   dist_overnight_low_in_ATR       2        False      11178       9061             391             417     0.0350     0.0460        0.9260        1.0853        1.0063        1.1755            REAL
+   dist_overnight_low_in_ATR       3        False      11792       8446             567             489     0.0481     0.0579        1.2729        1.3653        1.2186        1.4154            REAL
+   dist_overnight_low_in_ATR       4        False      13389       6850             688             397     0.0514     0.0580        1.3603        1.3667        1.4124        1.5016            REAL
+     return_last4bars_in_ATR       0         True      10452       8786             617             566     0.0590     0.0644        1.5627        1.5191        1.0490        1.1551            REAL
+     return_last4bars_in_ATR       1        False      10793       8444             428             317     0.0397     0.0375        1.0498        0.8853        1.0135        0.8635            REAL
+     return_last4bars_in_ATR       2        False      10861       8377             337             274     0.0310     0.0327        0.8214        0.7713        0.9549        0.8077            REAL
+     return_last4bars_in_ATR       3        False      10972       8265             359             326     0.0327     0.0394        0.8662        0.9301        1.0205        0.9292            REAL
+     return_last4bars_in_ATR       4        False      11010       8228             404             406     0.0367     0.0493        0.9714        1.1636        1.1974        1.5112            REAL
+    return_last16bars_in_ATR       0        False       8694       7569             410             412     0.0472     0.0544        1.2484        1.2836        1.1068        1.0358            REAL
+    return_last16bars_in_ATR       1        False       8798       7465             439             419     0.0499     0.0561        1.3209        1.3236        1.2052        1.2829            REAL
+    return_last16bars_in_ATR       2        False       9037       7226             468             373     0.0518     0.0516        1.3709        1.2173        1.2561        1.1419            REAL
+    return_last16bars_in_ATR       3        False       9183       7080             427             383     0.0465     0.0541        1.2309        1.2757        1.3626        1.2946            REAL
+    return_last16bars_in_ATR       4        False       9600       6664             330             290     0.0344     0.0435        0.9100        1.0262        1.0615        1.3411            REAL
+       consecutive_down_bars       1        False      29814      22631             927             818     0.0311     0.0361        0.8231        0.8524        1.0946        1.1292            REAL
+       consecutive_down_bars       2        False      14722      11321             623             518     0.0423     0.0458        1.1202        1.0790        0.8937        0.8762            REAL
+       consecutive_down_bars       3        False      12525      10180             618             554     0.0493     0.0544        1.3062        1.2833        0.9228        0.8869            REAL
+         consecutive_up_bars       1        False      28060      21945            1273            1088     0.0454     0.0496        1.2010        1.1691        0.9093        0.8780            REAL
+         consecutive_up_bars       2        False      14823      11329             483             412     0.0326     0.0364        0.8626        0.8576        1.0895        1.0592            REAL
+         consecutive_up_bars       3        False      14178      10858             412             390     0.0291     0.0359        0.7693        0.8470        1.1063        1.2189            REAL
+                   RSI14_15m       0        False      10582       9657             477             469     0.0451     0.0486        1.1933        1.1453        1.0069        0.8781            REAL
+                   RSI14_15m       1        False      11062       9176             459             389     0.0415     0.0424        1.0984        0.9997        0.9609        0.9839            REAL
+                   RSI14_15m       2        False      11395       8843             447             353     0.0392     0.0399        1.0384        0.9413        1.0618        1.0210            REAL
+                   RSI14_15m       3        False      11767       8471             443             383     0.0376     0.0452        0.9966        1.0662        1.0436        0.9768            REAL
+                   RSI14_15m       4        False      12254       7985             342             296     0.0279     0.0371        0.7388        0.8742        0.9537        1.2137            REAL
+prev_bar_close_location(0-1)       0        False      11058       9181             556             492     0.0503     0.0536        1.3310        1.2637        0.8329        0.8266            REAL
+prev_bar_close_location(0-1)       1        False      11408       8748             500             444     0.0438     0.0508        1.1602        1.1969        0.8910        0.9249            REAL
+prev_bar_close_location(0-1)       2        False      11637       8682             439             354     0.0377     0.0408        0.9986        0.9615        0.9755        0.9899            REAL
+prev_bar_close_location(0-1)       3        False      11559       8676             359             314     0.0311     0.0362        0.8222        0.8535        1.1271        1.0749            REAL
+prev_bar_close_location(0-1)       4        False      11398       8845             314             286     0.0275     0.0323        0.7293        0.7625        1.1928        1.2327            REAL
+    INTERESTING buckets (any feature):
+                feature  bucket  interesting  n_bars_p1  n_bars_p2  rise_events_p1  rise_events_p2  P_rise_p1  P_rise_p2  lift_rise_p1  lift_rise_p2  lift_drop_p1  lift_drop_p2 analysis1_class
+return_last4bars_in_ATR       0         True      10452       8786             617             566     0.0590     0.0644        1.5627        1.5191        1.0490        1.1551            REAL
+
+============================================================================================================================================
+6. GOAL 2 - JOIN EARLY: every first 15-min bar rising >= 1 x ATR15 (and its mirror). Which first-bar features separate the ones that continue to a full 3 x ATR15 event from the ones that fail?
+============================================================================================================================================
+
+--- UP(rise): first bars with body >= 1 x ATR15: 5,232
+   2019-2021: 2,910 starters; continue to full 3xATR event: 38.8%   (secondary def: a further >= 2 ATR beyond the first bar's close: 16.7%)
+   2022-2023: 2,322 starters; continue to full 3xATR event: 41.9%   (secondary def: a further >= 2 ATR beyond the first bar's close: 20.1%)
+   features that separate continuers from failers in BOTH periods (p<0.05, same direction): 12 of 19
+                            feature            direction  cont_median_p1  fail_median_p1  cont_median_p2  fail_median_p2  effect_p1  effect_p2  also_under_alt_def
+                        body_in_ATR higher in continuers          1.6414          1.2092          1.6557          1.2255     0.2575     0.2637                True
+                       range_in_ATR higher in continuers          2.4142          1.6111          2.4199          1.6218     0.3085     0.3280                True
+   close_location_in_direction(0-1)  lower in continuers          0.8854          0.8958          0.8903          0.8993    -0.0269    -0.0298                True
+             wick_against_move_frac higher in continuers          0.0984          0.0698          0.1021          0.0722     0.0822     0.0826               False
+     start_bar_vol_vs_20d_same_slot higher in continuers          1.1959          1.1627          1.1767          1.1464     0.0313     0.0322               False
+          start_bar_vol_vs_prev_bar higher in continuers          1.7080          1.2806          1.5199          1.2487     0.1188     0.1112                True
+dist_EMA20_after_bar(move dir, ATR) higher in continuers          1.5284          1.1148          1.4934          1.1559     0.0882     0.0769               False
+ dist_VWAP_after_bar(move dir, ATR) higher in continuers          1.7572          1.1990          1.5732          1.1780     0.0758     0.0592               False
+             sess_asia(18:00-02:59)  lower in continuers          0.1746          0.2593          0.0935          0.2142    -0.0846    -0.1207                True
+          sess_us_open(09:30-10:59) higher in continuers          0.3821          0.1251          0.3638          0.1060     0.2570     0.2578                True
+           sess_us_mid(11:00-13:59)  lower in continuers          0.0461          0.1526          0.0565          0.1601    -0.1065    -0.1036                True
+            sess_us_pm(14:00-15:59)  lower in continuers          0.0496          0.0892          0.0617          0.1090    -0.0396    -0.0473                True
+
+--- DOWN(drop): first bars with body >= 1 x ATR15: 5,417
+   2019-2021: 2,931 starters; continue to full 3xATR event: 45.8%   (secondary def: a further >= 2 ATR beyond the first bar's close: 25.4%)
+   2022-2023: 2,486 starters; continue to full 3xATR event: 43.7%   (secondary def: a further >= 2 ATR beyond the first bar's close: 21.9%)
+   features that separate continuers from failers in BOTH periods (p<0.05, same direction): 12 of 19
+                            feature            direction  cont_median_p1  fail_median_p1  cont_median_p2  fail_median_p2  effect_p1  effect_p2  also_under_alt_def
+                        body_in_ATR higher in continuers          1.6758          1.2376          1.7094          1.2198     0.2453     0.2709                True
+                       range_in_ATR higher in continuers          2.5089          1.6845          2.4916          1.6580     0.2866     0.3044                True
+             wick_against_move_frac higher in continuers          0.0857          0.0655          0.0956          0.0696     0.0681     0.0773                True
+     start_bar_vol_vs_20d_same_slot higher in continuers          1.3396          1.2953          1.2509          1.2187     0.0268     0.0256               False
+          start_bar_vol_vs_prev_bar higher in continuers          1.7387          1.4652          1.5743          1.3809     0.0902     0.0863                True
+dist_EMA20_after_bar(move dir, ATR) higher in continuers          1.7527          1.1627          1.6913          1.1805     0.1259     0.1055                True
+ dist_VWAP_after_bar(move dir, ATR) higher in continuers          1.6184          1.0762          1.6385          1.1233     0.0872     0.0820                True
+                   atr15_pct_vs_20d  lower in continuers          0.4000          0.5000          0.4000          0.4500    -0.0411    -0.0354                True
+             sess_asia(18:00-02:59)  lower in continuers          0.1416          0.2788          0.1188          0.2329    -0.1372    -0.1141                True
+          sess_us_open(09:30-10:59) higher in continuers          0.3368          0.1001          0.3214          0.0943     0.2367     0.2271                True
+           sess_us_mid(11:00-13:59)  lower in continuers          0.1058          0.1492          0.0681          0.1614    -0.0433    -0.0933               False
+            sess_us_pm(14:00-15:59)  lower in continuers          0.0633          0.0837          0.0525          0.1157    -0.0204    -0.0632               False
+
+============================================================================================================================================
+7. MULTIPLE TESTING - how many comparisons were run and how many 'significant' results chance alone would give
+============================================================================================================================================
+Analysis 1: 2,082 tests; expected p<0.05 by chance: 104; observed p<0.05: 437  (most are real size-effects: big moves ARE different from normal bars)
+Because the REAL rule needs 4 tests significant in the SAME direction in both periods, chance rarely passes it; the label-shuffle null below measures exactly that:
+ set  tests_UD+UC  REAL_flagged  GENERAL  REAL_bonferroni_survivors  REAL_surviving_shape_control  null_REAL_mean  null_REAL_max  null_REAL_95pct
+A_K2          312             0        3                          0                           NaN          0.0000              0           0.0000
+A_K3          258             0        1                          0                           NaN          0.0500              2           0.0000
+B_M3          317            17        2                         15                        0.0000          0.0000              0           0.0000
+B_M4          296            15        4                         12                        0.0000          0.0000              0           0.0000
+
+Goal 1: 1,060 candidate buckets (features x buckets x sets); observed INTERESTING per set vs circular-shift null:
+   A_K2: observed 0   null mean 0.0  95th 0  max 2
+   A_K3: observed 0   null mean 0.2  95th 1  max 3
+   B_M3: observed 1   null mean 0.0  95th 0  max 0
+   B_M4: observed 1   null mean 0.0  95th 0  max 1
+
+Goal 2: 74 tests (features x period x side); expected p<0.05 by chance: 3.7; observed p<0.05: 54
+
+============================================================================================================================================
+8. DATA WE DO NOT HAVE (listed only - nothing fetched)
+============================================================================================================================================
+- ES futures intraday (1m/15m): shows whether MNQ-only moves are confirmed by the S&P (broad risk-on) or are Nasdaq-specific
+  (tech-led); lead/lag between ES and MNQ at the start of a move. We only have SPY/QQQ DAILY bars.
+- US Dollar Index (DXY) intraday/daily: dollar weakness often accompanies risk-on rallies and is a macro driver of index futures.
+- US 10-year Treasury yield (and 2-year): rate shocks around CPI/FOMC drive growth-stock repricing; level and daily change as a regime feature.
+- Big-tech earnings dates (AAPL, MSFT, NVDA, AMZN, GOOGL, META, TSLA): single-name gaps move the Nasdaq-100; earnings-day and day-after flags.
+- Not requested but worth listing: other Fed events (FOMC minutes, Powell speeches), PCE/jobless claims/ISM/retail-sales dates,
+  Treasury auctions, quad-witching / monthly option expiry dates, intraday breadth (TICK/ADD), VIX intraday.
+We DO have, and used: MNQ 1m (frozen), VIX and VIX3M daily closes, official FOMC/CPI/NFP dates (research/big_rise_calendar.csv).
+
+VAULT CHECK PASSED: no data from 2024-01-01 onward was loaded or used.

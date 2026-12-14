@@ -1,0 +1,27 @@
+Backtest starting on 1638873 bars from 2019-05-05 18:03:00 to 2023-12-29 16:59:00
+
+=== NEW DEFAULTS, 2019-2023 (whole frozen snapshot) ===
+trades 4097 | win rate 17.16% | PF 0.648 | net PnL -21,358.00 | max DD (closed-trade) 21,738.00
+median stop distance 6.00 pts (mean 7.50, p10 2.50, p90 14.25)
+exit reasons %: {'STOP': 82.84, 'TARGET': 17.16}
+holding time: median 5 min, longest 2996 min (49.9 h = 2.08 d); mean 23 min
+
+=== NEW DEFAULTS, entries 2019-2021 ===
+trades 2433 | win rate 16.11% | PF 0.635 | net PnL -12,600.00 | max DD (closed-trade) 12,773.00
+median stop distance 5.50 pts (mean 6.89, p10 2.50, p90 13.00)
+exit reasons %: {'STOP': 83.89, 'TARGET': 16.11}
+holding time: median 5 min, longest 2996 min (49.9 h = 2.08 d); mean 27 min
+
+=== NEW DEFAULTS, entries 2022-2023 ===
+trades 1664 | win rate 18.69% | PF 0.665 | net PnL -8,758.00 | max DD (closed-trade) 8,977.00
+median stop distance 6.50 pts (mean 8.40, p10 2.75, p90 15.75)
+exit reasons %: {'STOP': 81.31, 'TARGET': 18.69}
+holding time: median 4 min, longest 584 min (9.7 h = 0.41 d); mean 18 min
+
+longest-held trades:
+          EntryTime            ExitTime  HoldMin ExitReason  PnL
+2021-01-22 16:04:00 2021-01-24 18:00:00   2996.0     TARGET 56.0
+2020-12-30 15:21:00 2020-12-31 06:21:00    900.0     TARGET 56.0
+2019-12-10 15:36:00 2019-12-11 03:04:00    688.0     TARGET 56.0
+
+VAULT CHECK PASSED: max timestamp loaded = 2023-12-29 16:59:00

@@ -51,6 +51,18 @@ class DataError(Exception):
     """שגיאה ידידותית להצגה בממשק (חיבור ל-TWS, סימבול לא תקין וכו')."""
 
 
+# נעילה סביב fetch_ohlcv (ib_data.py) בלבד - זו הנקודה היחידה שבה הדשבורד (Dash,
+# app.run(threaded=True)) באמת פותח חיבור IB חדש מתוך thread של בקשת-HTTP (דרך
+# /api/lod כש-load_lod_window_from_1m_cache מפספס את הקאש). fetch_ohlcv כבר
+# יוצר IB()+event-loop עצמאיים per-call (לא אובייקט משותף, לא thread-unsafe
+# במובן הקלאסי), אבל בלי הנעילה הזו, שתי בקשות /api/lod שמפספסות את הקאש
+# בו-זמנית היו פותחות שני חיבורים נפרדים ל-IB Gateway באותו רגע - עומס-יתר על
+# ה-Gateway (slot-ים/clientId-ים, pacing של reqHistoricalData) מעבר למה שצריך.
+# שאר הנתיבים (VWAP/markers, וגם רוב בקשות /api/lod - cache hit) לא נוגעים
+# ב-IB בכלל ולא מושפעים מהנעילה הזו.
+_FETCH_OHLCV_LOCK = threading.Lock()
+
+
 def load_ohlcv(symbol: str, timeframe: str, days: int | None = None,
                extended_hours: bool = False, end_date=None) -> pd.DataFrame:
     """מחזיר DataFrame עם Open/High/Low/Close/Volume ואינדקס זמן עולה.
@@ -67,7 +79,8 @@ def load_ohlcv(symbol: str, timeframe: str, days: int | None = None,
 
     days = int(days or DEFAULT_DAYS.get(timeframe, 180))
     try:
-        df = fetch_ohlcv(symbol, days, timeframe, use_rth=not extended_hours, end_date=end_date)
+        with _FETCH_OHLCV_LOCK:
+            df = fetch_ohlcv(symbol, days, timeframe, use_rth=not extended_hours, end_date=end_date)
     except ConnectionError as exc:
         raise DataError(str(exc)) from exc
     except Exception as exc:
