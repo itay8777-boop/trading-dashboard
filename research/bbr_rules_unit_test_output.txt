@@ -1,0 +1,8 @@
+1. buy stop: trigger/fill-at-trigger/gap-fills-at-open/ENTRY_VALID_BARS cancel/gap-in-window cancel: OK
+2. chunked stop/target search incl. same-bar tie -> stop and >4096-bar distances: OK
+3. open-ended exits: target/stop/gap-at-open/tie->stop/fill-bar stop/weekend/ROLL/MAX_HOLD/unresolved: OK
+4. one trade at a time: pending-order cancellation, ignore signals while open, next signal only AFTER the exit bar: OK
+5. holding-time format: OK
+
+ALL UNIT TESTS PASSED
+done

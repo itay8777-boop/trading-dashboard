@@ -1,0 +1,62 @@
+
+======================================================================================================================================================
+PARITY: built-in strategy engine vs research simulator (2019-2023 frozen snapshot)
+======================================================================================================================================================
+Backtest starting on 1638873 bars from 2019-05-05 18:03:00 to 2023-12-29 16:59:00
+Backtest starting on 1638873 bars from 2019-05-05 18:03:00 to 2023-12-29 16:59:00
+Backtest starting on 1638873 bars from 2019-05-05 18:03:00 to 2023-12-29 16:59:00
+Backtest starting on 1638873 bars from 2019-05-05 18:03:00 to 2023-12-29 16:59:00
+Backtest starting on 1638873 bars from 2019-05-05 18:03:00 to 2023-12-29 16:59:00
+Backtest starting on 1638873 bars from 2019-05-05 18:03:00 to 2023-12-29 16:59:00
+Backtest starting on 1638873 bars from 2019-05-05 18:03:00 to 2023-12-29 16:59:00
+Backtest starting on 1638873 bars from 2019-05-05 18:03:00 to 2023-12-29 16:59:00
+Backtest starting on 1638873 bars from 2019-05-05 18:03:00 to 2023-12-29 16:59:00
+Backtest starting on 1638873 bars from 2019-05-05 18:03:00 to 2023-12-29 16:59:00
+Backtest starting on 1638873 bars from 2019-05-05 18:03:00 to 2023-12-29 16:59:00
+Backtest starting on 1638873 bars from 2019-05-05 18:03:00 to 2023-12-29 16:59:00
+group entry stop exit  trades_engine  trades_research  trade_by_trade_identical  net_pnl_engine  net_pnl_stored_step4_csv  matches_stored_csv
+D20x4     B   S2  SMA           3897             3897                     False   -24361.404762             -24424.404762               False
+D20x4     B   S2   2R           3907             3907                     False   -21820.000000             -21881.500000               False
+D20x4     B   S2  T30           3961             3961                     False   -20500.500000             -20563.500000               False
+D20x4     B   S3  SMA           3889             3889                     False   -23142.400322             -23205.601873               False
+D20x4     B   S3   2R           3894             3894                     False   -21404.057623             -21467.319002               False
+D20x4     B   S3  T30           3953             3953                     False   -18933.205801             -18955.467180               False
+D10x4     B   S2  SMA           3424             3424                     False   -22010.571429             -22073.571429               False
+D10x4     B   S2   2R           3428             3428                     False   -20175.500000             -20237.000000               False
+D10x4     B   S2  T30           3475             3475                     False   -19058.000000             -19121.000000               False
+D10x4     B   S3  SMA           3419             3419                     False   -21193.651265             -21256.852816               False
+D10x4     B   S3   2R           3418             3418                     False   -20074.914315             -20138.175693               False
+D10x4     B   S3  T30           3470             3470                     False   -17867.086700             -17889.348079               False
+
+ALL 12 COMBINATIONS IDENTICAL: False
+VAULT CHECK PASSED: no data from 2024-01-01 onward was loaded or used.
+
+======================================================================================================================================================
+EXTRA PARITY: entry A, PRIOR_DROP off (defaults path) and RSI_ON_BAR_ONLY, all stops/exits
+======================================================================================================================================================
+Backtest starting on 1638873 bars from 2019-05-05 18:03:00 to 2023-12-29 16:59:00
+rsi_bar_only=False entry A stop S2 exit SMA: trades  5430 vs  5430 identical=True
+Backtest starting on 1638873 bars from 2019-05-05 18:03:00 to 2023-12-29 16:59:00
+rsi_bar_only=False entry A stop S2 exit 2R : trades  5436 vs  5436 identical=True
+Backtest starting on 1638873 bars from 2019-05-05 18:03:00 to 2023-12-29 16:59:00
+rsi_bar_only=False entry A stop S2 exit T30: trades  5516 vs  5516 identical=True
+Backtest starting on 1638873 bars from 2019-05-05 18:03:00 to 2023-12-29 16:59:00
+rsi_bar_only=False entry A stop S3 exit SMA: trades  5386 vs  5386 identical=True
+Backtest starting on 1638873 bars from 2019-05-05 18:03:00 to 2023-12-29 16:59:00
+rsi_bar_only=False entry A stop S3 exit 2R : trades  5385 vs  5385 identical=True
+Backtest starting on 1638873 bars from 2019-05-05 18:03:00 to 2023-12-29 16:59:00
+rsi_bar_only=False entry A stop S3 exit T30: trades  5467 vs  5467 identical=True
+Backtest starting on 1638873 bars from 2019-05-05 18:03:00 to 2023-12-29 16:59:00
+rsi_bar_only=True  entry A stop S2 exit SMA: trades  2730 vs  2730 identical=True
+Backtest starting on 1638873 bars from 2019-05-05 18:03:00 to 2023-12-29 16:59:00
+rsi_bar_only=True  entry A stop S2 exit 2R : trades  2730 vs  2730 identical=True
+Backtest starting on 1638873 bars from 2019-05-05 18:03:00 to 2023-12-29 16:59:00
+rsi_bar_only=True  entry A stop S2 exit T30: trades  2759 vs  2759 identical=True
+Backtest starting on 1638873 bars from 2019-05-05 18:03:00 to 2023-12-29 16:59:00
+rsi_bar_only=True  entry A stop S3 exit SMA: trades  2713 vs  2713 identical=True
+Backtest starting on 1638873 bars from 2019-05-05 18:03:00 to 2023-12-29 16:59:00
+rsi_bar_only=True  entry A stop S3 exit 2R : trades  2713 vs  2713 identical=True
+Backtest starting on 1638873 bars from 2019-05-05 18:03:00 to 2023-12-29 16:59:00
+rsi_bar_only=True  entry A stop S3 exit T30: trades  2742 vs  2742 identical=True
+
+EXTRA: ALL IDENTICAL: True

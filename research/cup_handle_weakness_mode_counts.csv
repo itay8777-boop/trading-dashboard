@@ -1,0 +1,9 @@
+timeframe,handle_weakness_mode,raw,after_gap_roll
+1m,False,5404,5347
+1m,True,295,289
+5m,False,1039,1013
+5m,True,65,62
+15m,False,318,302
+15m,True,39,35
+30m,False,113,103
+30m,True,15,12

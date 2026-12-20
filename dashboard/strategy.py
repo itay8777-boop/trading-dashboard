@@ -8,8 +8,10 @@ Buy & Hold, Max Drawdown), כך שפאנל הביצועים כאן זהה לזה
 from __future__ import annotations
 
 import ast
+import json
 import re
 import warnings
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -17,6 +19,13 @@ from backtesting import Backtest, Strategy
 from backtesting.lib import crossover
 
 from .data import to_display_naive
+# session_date_series: אותו חישוב-סשן שהגרף/ה-VWAP משתמשים בו (dashboard/vwap.py) -
+# run_streak_small_body_backtest למטה משתמש בו לזיהוי רציפות-סשן, לא ב-session_vwap()
+# הישן בקובץ הזה (זה משרת רק את build_strategy_class, מנוע-הקוד-החופשי).
+from .vwap import session_date_series
+# bb_rsi_reversal (בסוף הקובץ): הסיגנל מגיע מ-dashboard/bbr.py - אותו מודול של סימוני-האינדיקטור בגרף
+# ושל המחקר (research/bbr_*.py), בלי שום לוגיקת-סיגנל כפולה כאן.
+from . import bbr
 
 # שורות בקוד ה-Pine Editor שמסתיימות ב-"# input" נחשפות כשדות עריכה בלשונית
 # Settings ("Strategy Inputs" - ראו app.py: strategy-inputs-container).
@@ -56,6 +65,15 @@ RECOGNIZED_STRATEGY_INPUTS = {
     "USE_VOLATILITY_FILTER": "use_volatility_filter",
     "VOLATILITY_THRESHOLD": "volatility_threshold",
     "POC_POSITION_MAX": "poc_position_max",
+    "SKIP_FIRST_MINUTES": "skip_first_minutes",
+    "MIN_STREAK": "min_streak",
+    "BODY_RATIO": "body_ratio",
+    "STOP_BUFFER_TICKS": "stop_buffer_ticks",
+    "TRAIL_ACTIVATE": "trail_activate",
+    "USE_FIXED_STOP": "use_fixed_stop",
+    "START_HOUR_ET": "start_hour_et",
+    "END_HOUR_ET": "end_hour_et",
+    "USE_FIXED_TP": "use_fixed_tp",
     "TAKE_PROFIT_PTS": "take_profit_pts",
     "REGIME_MA": "regime_ma", "REGIME_SLOPE": "regime_slope",
     "MA_LEN": "ma_len", "TOUCH_ATR": "touch_atr", "RECLAIM_ATR": "reclaim_atr", "TOUCH_WINDOW": "touch_window",
@@ -77,6 +95,55 @@ RECOGNIZED_STRATEGY_INPUTS = {
     "CANDLE_CONFIRM": "candle_confirm",
     "EMA_TREND": "ema_trend",
     "ALLOW_SHORT": "allow_short",
+    "USE_LOWEST_VOLUME": "use_lowest_volume",
+    "ENABLE_LONG": "enable_long",
+    "ENABLE_SHORT": "enable_short",
+    "USE_STRUCTURAL_STOP": "use_structural_stop",
+    "STOP_PCT": "stop_pct",
+    "ENABLE_ADD_ON": "enable_add_on",
+    "ADD_STOP_SHARED": "add_stop_shared",
+    "ADD_STOP_PCT": "add_stop_pct",
+    "USE_30M_TRAIL": "use_30m_trail",
+    "MAX_R_PCT": "max_r_pct",
+    "MIN_FH_PCT": "min_fh_pct",
+    "CLOSE_LOC_MAX": "close_loc_max",
+    "MAX_HOLD_DAYS": "max_hold_days",
+    "USE_STOP": "use_stop",
+    "STOP_ATR_K": "stop_atr_k",
+    # bb_rsi_reversal (תצוגה בלבד; ראו BB_RSI_REVERSAL_CODE בסוף הקובץ)
+    "NEAR_ATR": "near_atr",
+    "NEAR_LOOKBACK": "near_lookback",
+    "BODY_FRAC": "body_frac",
+    "RSI_LEVEL": "rsi_level",
+    "RSI_ON_BAR_ONLY": "rsi_on_bar_only",
+    "USE_PRIOR_DROP": "use_prior_drop",
+    "DROP_BARS": "drop_bars",
+    "DROP_ATR": "drop_atr",
+    "ENTRY_MODE": "entry_mode",
+    "STOP_MODE": "stop_mode",
+    "EXIT_MODE": "exit_mode",
+    "TIME_EXIT_MIN": "time_exit_min",
+    "ENTRY_VALID_BARS": "entry_valid_bars",
+    "TP_POINTS": "tp_points",
+    "MAX_HOLD_MIN": "max_hold_min",
+    "FHM_ENABLE": "fhm_enable",
+    "FHM_CONTRACTS": "fhm_contracts",
+    "FHM_ENABLE_LONG": "fhm_enable_long",
+    "FHM_ENABLE_SHORT": "fhm_enable_short",
+    "FHM_USE_STRUCTURAL_STOP": "fhm_use_structural_stop",
+    "FHM_STOP_PCT": "fhm_stop_pct",
+    "FHM_ENABLE_ADD_ON": "fhm_enable_add_on",
+    "FHM_ADD_STOP_SHARED": "fhm_add_stop_shared",
+    "FHM_ADD_STOP_PCT": "fhm_add_stop_pct",
+    "FHM_USE_30M_TRAIL": "fhm_use_30m_trail",
+    "FHM_MAX_R_PCT": "fhm_max_r_pct",
+    "FHM_MIN_FH_PCT": "fhm_min_fh_pct",
+    "CNL_ENABLE": "cnl_enable",
+    "CNL_CONTRACTS": "cnl_contracts",
+    "CNL_CLOSE_LOC_MAX": "cnl_close_loc_max",
+    "CNL_MAX_HOLD_DAYS": "cnl_max_hold_days",
+    "CNL_USE_STOP": "cnl_use_stop",
+    "CNL_STOP_ATR_K": "cnl_stop_atr_k",
 }
 
 
@@ -2230,259 +2297,6 @@ def run_hammer_swing_exit_backtest(df: pd.DataFrame, *, cash: float = 100_000.0,
     }
 
 
-# ======================================================= sma20_mean_reversion
-# מנוע מובנה חדש ועצמאי לגמרי - הראשון בקובץ שפותח גם short (לא רק long). Size
-# חתום (חיובי=long, שלילי=short) - כבר נתמך במלואו בתשתית הקיימת
-# (to_markers/ui_components.performance_summary_html/trades_table_html, ראו
-# שם "Size > 0"/"Size < 0"), אף שאף מנוע קודם לא הפיק בפועל Size שלילי. נבחר
-# ב-app.py:run_or_switch לפי סימון "# strategy: sma20_mean_reversion" (ראו
-# detect_builtin_strategy למעלה).
-SMA20_MEAN_REVERSION_CODE = """\
-# strategy: sma20_mean_reversion
-# Signal - distance = close - SMA20 (20-bar simple moving average), computed
-#   on every bar.
-# Long entry: distance <= -MIN_DISTANCE_PTS (price MIN_DISTANCE_PTS or more
-#             BELOW SMA20) - enter long at the very next bar's OPEN.
-# Short entry: distance >= MIN_DISTANCE_PTS (price MIN_DISTANCE_PTS or more
-#              ABOVE SMA20) - enter short at the very next bar's OPEN.
-# Only one trade open at a time (long and short signals share one position).
-# Exit - two conditions, whichever comes first:
-#   1. Stop Loss: Long exits if price drops STOP_LOSS_PTS below entry
-#      (checked on low). Short exits if price rises STOP_LOSS_PTS above entry
-#      (checked on high).
-#   2. Mean Reversion Exit: Long exits when close >= SMA20 (price returned to
-#      or above SMA20). Short exits when close <= SMA20 (price returned to or
-#      below SMA20). Exit at that bar's close.
-MIN_DISTANCE_PTS = 20  # input
-STOP_LOSS_PTS = 15     # input
-"""
-
-
-def _find_first_short_stop_or_exit_signal(high: np.ndarray, exit_signal_trigger: np.ndarray, start: int,
-                                          n: int, sl_level: float) -> int | None:
-    """גרסת-מראה של _find_first_stop_or_exit_signal, לפוזיציית SHORT: מוצאת
-    את האינדקס הראשון (>= start) שבו high>=sl_level (סטופ, *מעל* הכניסה,
-    כיוון-ההשוואה הפוך ל-long) *או* exit_signal_trigger[i] אמת - אותו
-    חלון-חיפוש-גדל בדיוק (4096, 16384, ...), רק high במקום low.
-    """
-    chunk = 4096
-    pos = start
-    while pos < n:
-        end = min(n, pos + chunk)
-        seg_high = high[pos:end]
-        seg_exit_signal = exit_signal_trigger[pos:end]
-        hit = (seg_high >= sl_level) | seg_exit_signal
-        if hit.any():
-            return pos + int(np.argmax(hit))
-        pos = end
-        chunk *= 4
-    return None
-
-
-def run_sma20_mean_reversion_backtest(df: pd.DataFrame, *, cash: float = 100_000.0,
-                                      size: float = 1.0,
-                                      multiplier: float = 1.0,
-                                      slippage_ticks: float = 0.0,
-                                      commission_per_contract: float = 0.0,
-                                      market_order: bool = True,
-                                      tick_size: float = MNQ_TICK_SIZE,
-                                      min_distance_pts: float = 20.0,
-                                      stop_loss_pts: float = 15.0,
-                                      debug_log_signals: bool = False) -> dict:
-    """long+short, וקטורי לגמרי: חזרה-לממוצע מ-SMA20. המנוע העצמאי הראשון כאן
-    שפותח גם short - Size חתום (חיובי=long/שלילי=short), נתמך כבר בתשתית
-    הקיימת (to_markers/ui_components), לא נדרש שום שינוי שם.
-
-    שלבים:
-    1. distance = close - SMA20 (rolling(20).mean() על ה-Close) - מחושב פעם
-       אחת על כל המערך.
-    2. סיגנל-כניסה: long אם distance[i]<=-min_distance_pts, short אם
-       distance[i]>=min_distance_pts (זרים הדדית - min_distance_pts חיובי) -
-       שני סוגי-הסיגנל ממוזגים לרצף-אירועים אחד ממוין-בזמן, כי רק פוזיציה
-       אחת פתוחה בכל רגע (long/short חולקים את אותה "בלעדיות"). כניסה
-       בלתי-מותנית ב-open של הבר הבא - לא הזמנת-stop.
-    3. יציאה - שני תנאים במקביל, מי שקורה קודם:
-       - Stop Loss: long נבדק מול ה-low (sl_level=entry-stop_loss_pts), short
-         מול ה-high (sl_level=entry+stop_loss_pts) -
-         _find_first_short_stop_or_exit_signal הוא גרסת-המראה של
-         _find_first_stop_or_exit_signal (הקיים, המשותף) לכיוון ההפוך.
-       - Mean Reversion Exit: long כש-close[i]>=SMA20[i], short כש-
-         close[i]<=SMA20[i] (שני boolean arrays סטטיים, מחושבים מראש פעם אחת
-         על כל המערך - לא תלויים בעסקה הספציפית). יציאה ב-Close של אותו בר.
-    4. הלולאה היחידה היא על אירועי-סיגנל הממוזגים (long+short יחד), ובלעדיות
-       (מדלגים לאירוע הבא רק אחרי סגירת העסקה הנוכחית, בלי קשר לכיוון) -
-       ולכן זמן ריצה מהיר (שניות בודדות על 2.5 מיליון ברים).
-    """
-    if df is None or len(df) < 21:
-        raise StrategyCompileError("אין מספיק נרות להרצה")
-    print(f"Backtest starting on {len(df)} bars from {df.index[0]} to {df.index[-1]}", flush=True)
-
-    times = df.index.to_numpy()
-    open_ = df["Open"].to_numpy(dtype=float)
-    high = df["High"].to_numpy(dtype=float)
-    low = df["Low"].to_numpy(dtype=float)
-    close = df["Close"].to_numpy(dtype=float)
-    n = len(close)
-
-    sma20 = pd.Series(close).rolling(window=20, min_periods=20).mean().to_numpy()
-    distance = close - sma20
-
-    idx_all = np.arange(n)
-    can_enter = idx_all <= n - 2  # צריך "בר הבא" קיים כדי להיכנס ב-open שלו
-
-    long_signal = (distance <= -min_distance_pts) & can_enter
-    short_signal = (distance >= min_distance_pts) & can_enter
-
-    signal_idx = np.flatnonzero(long_signal | short_signal)
-    is_long_signal = long_signal[signal_idx]
-
-    if debug_log_signals:
-        for k, i in enumerate(signal_idx):
-            kind = "long" if is_long_signal[k] else "short"
-            print(
-                f"[sma20-mean-reversion-debug] idx={i} time={times[i]} type={kind} "
-                f"close={close[i]:.2f} sma20={sma20[i]:.2f} distance={distance[i]:.2f}",
-                flush=True,
-            )
-
-    # Mean Reversion Exit triggers - סטטיים, מחושבים מראש פעם אחת על כל
-    # המערך, לא תלויים בעסקה הספציפית (אותה מוסכמה בדיוק כמו
-    # inv_hammer_exit_trigger בשאר המנועים).
-    cross_up = close >= sma20     # long exit trigger
-    cross_down = close <= sma20   # short exit trigger
-
-    n_events = len(signal_idx)
-
-    entry_times, exit_times = [], []
-    entry_prices, exit_prices = [], []
-    entry_fill_idxs, exit_idxs = [], []
-    signed_sizes = []
-
-    ptr = 0
-    while ptr < n_events:
-        signal_i = int(signal_idx[ptr])
-        is_long = bool(is_long_signal[ptr])
-        fill_i = signal_i + 1  # הבר שבו נכנסים - ב-open שלו, ללא תנאי
-        entry_price = float(open_[fill_i])
-
-        if is_long:
-            sl_level = entry_price - stop_loss_pts
-            exit_i_opt = _find_first_stop_or_exit_signal(low, cross_up, fill_i + 1, n, sl_level)
-            if exit_i_opt is None:
-                exit_i = n - 1
-                exit_price = float(close[exit_i])
-            elif low[exit_i_opt] <= sl_level:
-                exit_i = exit_i_opt
-                exit_price = sl_level
-            else:
-                exit_i = exit_i_opt
-                exit_price = float(close[exit_i])
-        else:
-            sl_level = entry_price + stop_loss_pts
-            exit_i_opt = _find_first_short_stop_or_exit_signal(high, cross_down, fill_i + 1, n, sl_level)
-            if exit_i_opt is None:
-                exit_i = n - 1
-                exit_price = float(close[exit_i])
-            elif high[exit_i_opt] >= sl_level:
-                exit_i = exit_i_opt
-                exit_price = sl_level
-            else:
-                exit_i = exit_i_opt
-                exit_price = float(close[exit_i])
-
-        entry_times.append(times[fill_i])
-        exit_times.append(times[exit_i])
-        entry_prices.append(entry_price)
-        exit_prices.append(exit_price)
-        entry_fill_idxs.append(fill_i)
-        exit_idxs.append(exit_i)
-        signed_sizes.append(size if is_long else -size)
-
-        # מדלגים לאירוע-הכניסה הבא *אחרי* שהעסקה הזו נסגרה - בלעדיות, בלי
-        # קשר לכיוון (long/short חולקים את אותה בלעדיות).
-        ptr += 1
-        while ptr < n_events and signal_idx[ptr] <= exit_i:
-            ptr += 1
-
-    n_trades = len(entry_prices)
-    entry_prices_arr = np.asarray(entry_prices, dtype=float)
-    exit_prices_arr = np.asarray(exit_prices, dtype=float)
-    entry_idx_arr = np.asarray(entry_fill_idxs, dtype=np.int64)
-    exit_idx_arr = np.asarray(exit_idxs, dtype=np.int64)
-    signed_size_arr = np.asarray(signed_sizes, dtype=float)
-    is_long_arr = signed_size_arr > 0
-
-    price_diff = exit_prices_arr - entry_prices_arr
-    signed_diff = np.where(is_long_arr, price_diff, -price_diff)
-    pnl = signed_diff * size * multiplier
-    commission_total = float(commission_per_contract) * size * 2.0
-    pnl = pnl - commission_total
-
-    return_frac = np.where(
-        is_long_arr,
-        np.divide(price_diff, entry_prices_arr, out=np.zeros(n_trades), where=entry_prices_arr != 0),
-        np.divide(-price_diff, entry_prices_arr, out=np.zeros(n_trades), where=entry_prices_arr != 0),
-    )
-
-    # Equity מלא לכל בר (mark-to-market על עמדה פתוחה) - אותה טכניקה כמו שאר
-    # המנועים, עם סימן-כיוון (direction_ffilled: 1.0=long/-1.0=short) על
-    # ה-unrealized, כי כאן זה יכול להיות גם short.
-    position_delta = np.zeros(n)
-    np.add.at(position_delta, entry_idx_arr, 1.0)
-    np.add.at(position_delta, exit_idx_arr, -1.0)
-    position_flag = np.cumsum(position_delta)
-
-    entry_price_series = pd.Series(np.nan, index=np.arange(n))
-    entry_price_series.iloc[entry_idx_arr] = entry_prices_arr
-    entry_price_ffilled = entry_price_series.ffill().to_numpy()
-
-    direction_series = pd.Series(np.nan, index=np.arange(n))
-    direction_series.iloc[entry_idx_arr] = np.where(is_long_arr, 1.0, -1.0)
-    direction_ffilled = direction_series.ffill().fillna(1.0).to_numpy()
-
-    unrealized = np.where(
-        position_flag > 0,
-        (close - entry_price_ffilled) * direction_ffilled * size * multiplier,
-        0.0,
-    )
-
-    realized_pnl_step = np.zeros(n)
-    np.add.at(realized_pnl_step, exit_idx_arr, pnl)
-    realized_pnl_cum = np.cumsum(realized_pnl_step)
-
-    equity_curve = cash + realized_pnl_cum + unrealized
-    running_max = np.maximum.accumulate(equity_curve)
-    drawdown_pct = np.where(running_max > 0, (equity_curve - running_max) / running_max * 100, 0.0)
-    max_dd_pct = float(drawdown_pct.min()) if n else 0.0
-
-    equity_final = cash + float(pnl.sum())
-    return_total_pct = (equity_final - cash) / cash * 100 if cash else 0.0
-
-    first_close = float(close[0]) if n else 0.0
-    last_close = float(close[-1]) if n else 0.0
-    buy_hold_pct = ((last_close - first_close) / first_close * 100) if first_close else 0.0
-
-    trades_df = pd.DataFrame({
-        "EntryTime": pd.to_datetime(entry_times),
-        "ExitTime": pd.to_datetime(exit_times),
-        "EntryPrice": entry_prices_arr,
-        "ExitPrice": exit_prices_arr,
-        "Size": signed_size_arr,  # חיובי=long, שלילי=short
-        "PnL": pnl,
-        "ReturnPct": return_frac,
-    })
-
-    return {
-        "Equity Final [$]": equity_final,
-        "Return [%]": return_total_pct,
-        "Max. Drawdown [%]": max_dd_pct,
-        "Buy & Hold Return [%]": buy_hold_pct,
-        "Sharpe Ratio": None,
-        "Sortino Ratio": None,
-        "_trades": trades_df,
-    }
-
-
 # ================================================ down_streak_reversion
 # מנוע עצמאי לגמרי (כפילות מכוונת, לא שיתוף קוד עם דגלים - כל מנוע מובנה
 # בקובץ הזה הוא פונקציה נפרדת). המנוע *הפשוט* ביותר מבין המובנים כאן: יציאה
@@ -2742,318 +2556,6 @@ def run_down_streak_reversion_backtest(df: pd.DataFrame, *, cash: float = 100_00
     # סליפג': מוחל רק על הזמנת Market (ראו דוקסטרינג) - מחיר-כניסה גרוע יותר
     # (גבוה יותר), מחיר-יציאה גרוע יותר (נמוך יותר) - אותה מוסכמה בדיוק כמו
     # run_fast_sma_crossover_backtest.
-    slippage_amount = (float(slippage_ticks) * float(tick_size)) if market_order else 0.0
-    entry_prices_arr = raw_entry_prices_arr + slippage_amount
-    exit_prices_arr = raw_exit_prices_arr - slippage_amount
-
-    pnl = (exit_prices_arr - entry_prices_arr) * size * multiplier
-    commission_total = float(commission_per_contract) * size * 2.0
-    pnl = pnl - commission_total
-
-    return_frac = np.divide(
-        exit_prices_arr - entry_prices_arr, entry_prices_arr,
-        out=np.zeros(n_trades), where=entry_prices_arr != 0,
-    )
-
-    # Equity מלא לכל בר (mark-to-market על עמדה פתוחה) - אותה טכניקה בדיוק
-    # כמו שאר המנועים.
-    position_delta = np.zeros(n)
-    np.add.at(position_delta, entry_idx_arr, 1.0)
-    np.add.at(position_delta, exit_idx_arr, -1.0)
-    position_flag = np.cumsum(position_delta)
-
-    entry_price_series = pd.Series(np.nan, index=np.arange(n))
-    entry_price_series.iloc[entry_idx_arr] = entry_prices_arr
-    entry_price_ffilled = entry_price_series.ffill().to_numpy()
-    unrealized = np.where(position_flag > 0, (close - entry_price_ffilled) * size * multiplier, 0.0)
-
-    realized_pnl_step = np.zeros(n)
-    np.add.at(realized_pnl_step, exit_idx_arr, pnl)
-    realized_pnl_cum = np.cumsum(realized_pnl_step)
-
-    equity_curve = cash + realized_pnl_cum + unrealized
-    running_max = np.maximum.accumulate(equity_curve)
-    drawdown_pct = np.where(running_max > 0, (equity_curve - running_max) / running_max * 100, 0.0)
-    max_dd_pct = float(drawdown_pct.min()) if n else 0.0
-
-    equity_final = cash + float(pnl.sum())
-    return_total_pct = (equity_final - cash) / cash * 100 if cash else 0.0
-
-    first_close = float(close[0]) if n else 0.0
-    last_close = float(close[-1]) if n else 0.0
-    buy_hold_pct = ((last_close - first_close) / first_close * 100) if first_close else 0.0
-
-    trades_df = pd.DataFrame({
-        "EntryTime": pd.to_datetime(entry_times),
-        "ExitTime": pd.to_datetime(exit_times),
-        "EntryPrice": entry_prices_arr,
-        "ExitPrice": exit_prices_arr,
-        "Size": np.full(n_trades, size),  # תמיד long
-        "PnL": pnl,
-        "ReturnPct": return_frac,
-    })
-
-    return {
-        "Equity Final [$]": equity_final,
-        "Return [%]": return_total_pct,
-        "Max. Drawdown [%]": max_dd_pct,
-        "Buy & Hold Return [%]": buy_hold_pct,
-        "Sharpe Ratio": None,
-        "Sortino Ratio": None,
-        "_trades": trades_df,
-    }
-
-
-# ================================================ overnight_val_reversion
-# מנוע עצמאי לגמרי (כפילות מכוונת, לא שיתוף קוד עם דגלים - כל מנוע מובנה
-# בקובץ הזה הוא פונקציה נפרדת). בשונה משאר המנועים כאן - הסיגנל הוא ברמת-
-# יום (פרופיל-נפח), לא ברמת-בר בודד, ולכן יש כאן לולאת-ימים (כ-1,900
-# איטרציות על כל ההיסטוריה, לא לולאת-ברים) - זה המנוע היחיד בקובץ עם
-# המבנה הזה. נבחר ב-app.py:run_or_switch לפי סימון "# strategy:
-# overnight_val_reversion".
-OVERNIGHT_VAL_REVERSION_CODE = """\
-# strategy: overnight_val_reversion
-# Setup (per day, no look-ahead): volume profile over the OVERNIGHT window -
-#   from 16:00 ET (prior day's RTH close) to 09:30 ET (today's RTH open).
-#   5-point bins, volume assigned by each bar's Close. POC = highest-volume
-#   bin. Value Area = contiguous range around the POC holding 70% of the
-#   overnight volume (single-bin-step expansion from the POC, comparing the
-#   next bin above vs below at each step, ties toward the upper bin). VAH =
-#   top of the Value Area, VAL = bottom.
-# VAL = bottom of that Value Area. Already look-ahead-free as-is - the
-#   overnight window ends strictly before today's RTH open, so no further
-#   day-shift is needed (unlike a "prior day's RTH POC" signal).
-# Entry: every day (no POC-position filter), long on EITHER of two VAL-
-#   reclaim patterns during today's RTH session, whichever bar qualifies
-#   first:
-#   1. Same-bar wick reclaim: a bar's LOW dips below VAL but its CLOSE is
-#      back above VAL (pierced VAL intrabar, reclaimed by the close).
-#   2. Next-bar reclaim: the PREVIOUS bar closed below VAL, and THIS bar
-#      closes above VAL (broke below VAL, reclaimed it the bar after).
-#   Entry fill is the CLOSE of the triggering (reclaim) bar itself - not
-#   the VAL level. Only the first qualifying bar per day; one position at a
-#   time (automatic here - every trade opens and fully resolves within the
-#   same RTH session).
-# Exit - whichever of the two hits first, checked only within the REST of
-#   today's RTH session:
-#   1. Stop Loss: price drops STOP_LOSS_PTS below entry price.
-#   2. Take Profit: price rises TAKE_PROFIT_PTS above entry price.
-#   Same-bar tie -> Stop Loss wins (worst-case fill assumption, same
-#   convention used by every other engine in this file). If neither hits by
-#   the last RTH bar of the day, forced exit at that day's 16:00 RTH close.
-STOP_LOSS_PTS = 50       # input
-TAKE_PROFIT_PTS = 90     # input
-"""
-
-
-def run_overnight_val_reversion_backtest(df: pd.DataFrame, *, cash: float = 100_000.0,
-                                         size: float = 1.0,
-                                         multiplier: float = 1.0,
-                                         slippage_ticks: float = 0.0,
-                                         commission_per_contract: float = 0.0,
-                                         market_order: bool = True,
-                                         tick_size: float = MNQ_TICK_SIZE,
-                                         poc_position_max: float = 0.25,  # לא בשימוש - ראו דוקסטרינג
-                                         stop_loss_pts: float = 50.0,
-                                         take_profit_pts: float = 90.0,
-                                         debug_log_touches: bool = False) -> dict:
-    """long-only. בשונה משאר המנועים בקובץ - הסיגנל כאן הוא תכונה של היום
-    כולו (פרופיל-נפח על חלון-הלילה), לא של בר בודד, ולכן הזיהוי עצמו לא
-    ניתן לווקטוריזציה מלאה ברמת-בר: יש כאן לולאת-ימים (כ-1,900 איטרציות על
-    כל ההיסטוריה - זול, לא לולאת-ברים על 2.5 מיליון ברים). חלק הבנייה היקר
-    באמת (סכימת-נפח לפי (יום,בין) על פני כל הברים) כן וקטורי לגמרי -
-    pandas groupby יחיד, לא לולאת-פייתון פר-בר - זו בדיוק הסיבה שהגרסה כאן
-    שונה מסקריפט-המחקר שקדם לה (ששם השתמש בלולאת-פייתון פר-בר, מקובל
-    למחקר תיאורי אבל לא מספיק מהיר ל"Full backtest" כאן).
-
-    שלבים:
-    1. RTH mask (09:30-16:00 ET) ו-day_label - בדיוק כמו בסקריפטי-המחקר.
-       df.index כבר tz-naive בשעון ET (ראו ib_data.py) - בלי המרת אזור-זמן.
-    2. לכל יום עם סשן RTH, אינדקס-הברים שלו ב-RTH (rth_idx_by_day) - בנוי
-       פעם אחת דרך groupby, לא לולאה פר-בר.
-    3. חלון-הלילה של כל יום = הברים שבין הבר האחרון ב-RTH של היום *הקודם*
-       לבין הבר הראשון ב-RTH של היום הזה - טווח-אינדקסים רציף (לא טווח-
-       תאריכים), ולכן "חוצה" סופי-שבוע/חגים אוטומטית בלי טיפול מיוחד.
-       מתויג על מערך overnight_day_code (אורך n, ברירת מחדל -1 = "לא בחלון-
-       לילה של אף יום") דרך השמת-פרוסה פר-יום (לולאת-ימים, לא לולאת-ברים).
-    4. סכימת-נפח לפי (day_code, bin_idx) - pandas groupby יחיד על כל הברים
-       שסומנו בשלב 3, וקטורי לגמרי (לא תלוי במספר הברים הכולל, רק בגודל
-       הפלט - כ-1,900 ימים × כמה עשרות bins לכל היותר).
-    5. POC + Value Area (70%) לכל יום - לולאת-פייתון על קבוצות ה-groupby
-       (כ-1,900 איטרציות, לא יותר), אותו אלגוריתם-הרחבה-בצעד-בין-יחיד
-       שאומת בסקריפטי-המחקר שקדמו למנוע הזה (העדפה לבין העליון בתיקו).
-       ה-POC עצמו משמש רק כנקודת-ההתחלה של הרחבת ה-Value Area (כנדרש
-       באלגוריתם) - לא נשמר/נבדק אחרי זה; רק VAL (תחתית ה-Value Area) נשמר
-       לכל יום (val_price_by_code), כי זו הרמה היחידה שהכניסה תלויה בה כעת.
-    6. לכל יום (ללא סינון לפי מיקום-POC): מחפשים את הבר הראשון ב-RTH של היום
-       הזה שמקיים אחד משני תבניות-ה-reclaim סביב VAL (ראו דוקסטרינג המודול
-       למעלה) - pattern1 (low[i]<VAL<close[i], reclaim באותו בר) *או*
-       pattern2 (close[i-1]<VAL<close[i], reclaim בבר הבא) - לולאה קטנה (עד
-       ~390 ברים) לכל יום. close[i-1] הוא הבר הקודם בסדרה הרציפה (כולל
-       פרה-מרקט אם i הוא הבר הראשון ב-RTH של היום - אותה מוסכמה בדיוק כמו
-       גרסת "מגיע מלמעלה" הקודמת של האסטרטגיה הזו). כניסה ב-Close של בר-
-       ה-reclaim עצמו (לא ב-VAL_level) - מילוי-שוק, לא רמת-סף מדויקת.
-    7. יציאה: סורקים קדימה רק על יתרת ברי-ה-RTH של אותו יום בלבד (לא חוצים
-       ליום אחר) - Stop Loss/Take Profit, מי שקורה קודם; תיקו על אותו בר -
-       Stop Loss מנצח. לא נמצא עד הבר האחרון - יציאה ב-Close של הבר הזה.
-
-    עלויות: בשונה מ-run_hammer_breakout_backtest (שם slippage לא מוחל בכלל
-    כי כל המחירים שם מוגדרים כרמות-סף מדויקות) - כאן slippage_ticks *כן*
-    מוחל, על הכניסה והיציאה כאחד (גם Stop/Take Profit וגם ה-Close-fallback)
-    - נדרש במפורש: הנחת-עלות השמרנית יותר, לא ברירת-המחדל של מנועי-hammer.
-
-    poc_position_max: נשאר בחתימה לצורך תאימות-לאחור (קריאות קיימות
-    שעדיין מעבירות אותו לא ייפלו), אבל לא נקרא/לא משפיע על שום דבר יותר -
-    הסינון לפי מיקום-POC הוסר לגמרי מכניסת האסטרטגיה (בקשה מפורשת).
-    """
-    if df is None or len(df) < 2:
-        raise StrategyCompileError("אין מספיק נרות להרצה")
-    print(f"Backtest starting on {len(df)} bars from {df.index[0]} to {df.index[-1]}", flush=True)
-
-    idx = df.index
-    times = idx.to_numpy()
-    high = df["High"].to_numpy(dtype=float)
-    low = df["Low"].to_numpy(dtype=float)
-    close = df["Close"].to_numpy(dtype=float)
-    volume = df["Volume"].to_numpy(dtype=float)
-    n = len(close)
-
-    BIN_WIDTH = 5.0
-    VALUE_AREA_PCT = 0.70
-    RTH_START_MIN = 9 * 60 + 30
-    RTH_END_MIN = 16 * 60
-
-    minutes_of_day = idx.hour.to_numpy() * 60 + idx.minute.to_numpy()
-    rth_mask = (minutes_of_day >= RTH_START_MIN) & (minutes_of_day < RTH_END_MIN)
-    day_label = idx.normalize()
-
-    rth_positions = np.flatnonzero(rth_mask)
-    if len(rth_positions) == 0:
-        raise StrategyCompileError("אין ברים בחלון ה-RTH (09:30-16:00 ET) בנתונים")
-    rth_series = pd.Series(rth_positions, index=pd.Index(day_label[rth_mask], name="day"))
-    rth_idx_by_day: dict = {d: g.to_numpy() for d, g in rth_series.groupby(level=0, observed=True)}
-    sorted_days = sorted(rth_idx_by_day.keys())
-
-    # שלב 3: תיוג חלון-הלילה של כל יום - לולאת-ימים עם השמת-פרוסה (זול,
-    # לא לולאת-ברים).
-    day_code = {d: i for i, d in enumerate(sorted_days)}
-    overnight_day_code = np.full(n, -1, dtype=np.int64)
-    for i in range(1, len(sorted_days)):
-        day = sorted_days[i]
-        prior_day = sorted_days[i - 1]
-        start_pos = int(rth_idx_by_day[prior_day][-1])
-        end_pos = int(rth_idx_by_day[day][0])
-        if end_pos > start_pos + 1:
-            overnight_day_code[start_pos + 1:end_pos] = day_code[day]
-
-    # שלב 4: סכימת-נפח לפי (day_code, bin_idx) - groupby יחיד, וקטורי לגמרי.
-    bin_idx = np.floor(close / BIN_WIDTH).astype(np.int64)
-    valid_overnight = overnight_day_code >= 0
-    vp = pd.DataFrame({
-        "day_code": overnight_day_code[valid_overnight],
-        "bin_idx": bin_idx[valid_overnight],
-        "volume": volume[valid_overnight],
-    })
-    vol_by_bin = vp.groupby(["day_code", "bin_idx"], observed=True)["volume"].sum()
-
-    # שלב 5: Value Area (70%) לכל day_code - לולאת-פייתון על קבוצות
-    # ה-groupby בלבד (כ-1,900 איטרציות). ה-POC משמש רק כנקודת-ההתחלה של
-    # הרחבת ה-Value Area (כנדרש באלגוריתם) - רק VAL (תחתית ה-Value Area)
-    # נשמר לכל יום, כי זו הרמה היחידה שהכניסה תלויה בה כעת.
-    val_price_by_code: dict = {}
-    for dc, day_vols in vol_by_bin.groupby(level=0, observed=True):
-        bin_vol = {b: v for (_, b), v in day_vols.items()}
-        total_vol = sum(bin_vol.values())
-        poc_bin = max(bin_vol, key=bin_vol.get)
-        lo = hi = poc_bin
-        cum = bin_vol[poc_bin]
-        target = VALUE_AREA_PCT * total_vol
-        while cum < target:
-            next_lo = lo - 1 if (lo - 1) in bin_vol else None
-            next_hi = hi + 1 if (hi + 1) in bin_vol else None
-            if next_lo is None and next_hi is None:
-                break
-            elif next_lo is None:
-                hi = next_hi
-                cum += bin_vol[next_hi]
-            elif next_hi is None:
-                lo = next_lo
-                cum += bin_vol[next_lo]
-            elif bin_vol[next_hi] >= bin_vol[next_lo]:
-                hi = next_hi
-                cum += bin_vol[next_hi]
-            else:
-                lo = next_lo
-                cum += bin_vol[next_lo]
-        val_price_by_code[dc] = lo * BIN_WIDTH
-
-    # שלבים 6-7: לכל יום - כניסה ב-VAL כש"מגיעים מלמעלה", יציאה ב-SL/TP/Close.
-    stop_loss_pts_f = float(stop_loss_pts)
-    take_profit_pts_f = float(take_profit_pts)
-
-    entry_times, exit_times = [], []
-    entry_prices, exit_prices = [], []
-    entry_fill_idxs, exit_idxs = [], []
-
-    for day in sorted_days:
-        dc = day_code.get(day)
-        if dc is None or dc not in val_price_by_code:
-            continue
-        val_level = val_price_by_code[dc]
-
-        day_rth_idx = rth_idx_by_day[day]
-        touch_pos = None
-        for k, i in enumerate(day_rth_idx):
-            # pattern1 - reclaim באותו בר: ה-Low יורד מתחת ל-VAL אבל ה-Close
-            # חוזר מעליו. pattern2 - reclaim בבר הבא: הבר הקודם (בר-אחד-אחורה
-            # בסדרה הרציפה, כולל פרה-מרקט אם i הוא הבר הראשון ב-RTH) נסגר
-            # מתחת ל-VAL, והבר הזה נסגר מעליו. כל אחת משתי התבניות מספיקה.
-            pattern1 = low[i] < val_level < close[i]
-            pattern2 = close[i - 1] < val_level < close[i]
-            if pattern1 or pattern2:
-                touch_pos = k
-                break
-        if touch_pos is None:
-            continue
-
-        fill_i = int(day_rth_idx[touch_pos])
-        entry_price = float(close[fill_i])  # מילוי ב-Close של בר-ה-reclaim עצמו, לא VAL
-        sl_level = entry_price - stop_loss_pts_f
-        tp_level = entry_price + take_profit_pts_f
-
-        exit_i = None
-        exit_price = None
-        for i in day_rth_idx[touch_pos + 1:]:
-            sl_hit = low[i] <= sl_level
-            tp_hit = high[i] >= tp_level
-            if sl_hit or tp_hit:
-                exit_i = int(i)
-                exit_price = sl_level if sl_hit else tp_level  # תיקו -> Stop Loss מנצח
-                break
-        if exit_i is None:
-            exit_i = int(day_rth_idx[-1])
-            exit_price = float(close[exit_i])
-
-        if debug_log_touches:
-            print(f"[overnight-val-debug] day={day} val_level={val_level} "
-                  f"entry_time={times[fill_i]} exit_time={times[exit_i]}", flush=True)
-
-        entry_times.append(times[fill_i])
-        exit_times.append(times[exit_i])
-        entry_prices.append(entry_price)
-        exit_prices.append(exit_price)
-        entry_fill_idxs.append(fill_i)
-        exit_idxs.append(exit_i)
-
-    n_trades = len(entry_prices)
-    raw_entry_prices_arr = np.asarray(entry_prices, dtype=float)
-    raw_exit_prices_arr = np.asarray(exit_prices, dtype=float)
-    entry_idx_arr = np.asarray(entry_fill_idxs, dtype=np.int64)
-    exit_idx_arr = np.asarray(exit_idxs, dtype=np.int64)
-
-    # סליפג' מוחל כאן על הכניסה והיציאה כאחד (כולל ה-Close-fallback) - נדרש
-    # במפורש כהנחת-עלות שמרנית, בשונה מברירת-המחדל של מנועי-hammer. אותה
-    # מוסכמה-כיוון בדיוק כמו run_down_streak_reversion_backtest.
     slippage_amount = (float(slippage_ticks) * float(tick_size)) if market_order else 0.0
     entry_prices_arr = raw_entry_prices_arr + slippage_amount
     exit_prices_arr = raw_exit_prices_arr - slippage_amount
@@ -3389,20 +2891,1688 @@ def to_markers(trades: pd.DataFrame, epoch_fn) -> list[dict]:
     is_long_arr = (trades["Size"] > 0).to_numpy()
     entry_price_arr = trades["EntryPrice"].to_numpy()
     exit_price_arr = trades["ExitPrice"].to_numpy()
+    # ExitReason - עמודה נוספת, אופציונלית (לא קיימת ברוב האסטרטגיות): אם קיימת,
+    # משמשת כטקסט סימון-היציאה (למשל "STOP"/"TRAIL") במקום "exit" הקבוע.
+    # תאימות לאחור מלאה - בלי העמודה הזו שום דבר כאן לא משתנה.
+    has_exit_reason = "ExitReason" in trades.columns
+    exit_reason_arr = trades["ExitReason"].to_numpy() if has_exit_reason else None
+    # EntryLabel - עמודה נוספת, אופציונלית (לא קיימת ברוב האסטרטגיות): אם קיימת
+    # *וגם* לא ריקה בשורה הזו, משמשת כטקסט סימון-הכניסה (למשל "add", ל-add-on
+    # של first_hour_momentum) במקום "long"/"short" הקבועים. תאימות לאחור מלאה -
+    # בלי העמודה הזו, או כשהיא ריקה בשורה, שום דבר כאן לא משתנה.
+    has_entry_label = "EntryLabel" in trades.columns
+    entry_label_arr = trades["EntryLabel"].to_numpy() if has_entry_label else None
 
     points = []
     for i in range(len(trades)):
         is_long = bool(is_long_arr[i])
+        entry_text = "long" if is_long else "short"
+        if has_entry_label:
+            label = entry_label_arr[i]
+            if isinstance(label, str) and label:
+                entry_text = label
         points.append({
             "time": int(entry_epoch[i]), "price": float(entry_price_arr[i]),
             "color": ENTRY_COLOR, "dir": "up" if is_long else "down",
-            "text": "long" if is_long else "short",
+            "text": entry_text,
         })
         points.append({
             "time": int(exit_epoch[i]), "price": float(exit_price_arr[i]),
             "color": EXIT_COLOR, "dir": "down" if is_long else "up",
-            "text": "exit",
+            "text": str(exit_reason_arr[i]) if has_exit_reason else "exit",
         })
 
     points.sort(key=lambda m: m["time"])
     return points
+
+
+
+
+# ======================================================== streak_small_body
+# מנוע עצמאי לגמרי (אותה מוסכמה כמו כל מנוע בקובץ הזה) - זיהוי ה-trigger עצמו
+# וקטורי (רצף lower-lows דרך run-length - אותה טכניקה כמו ב-sma20_base_cross
+# שהוסר), אבל ההמתנה לאישור-כניסה (trigger ממתין יכול "להתחלף" ע"י trigger
+# חדש-יותר, מבוטל ב-low-break/16:59) וה-exit (Hammer Swing trailing, אותו
+# רעיון-עומק בדיוק כמו vwap_band2_retest שהוסר) הם state תלוי-רצף - לולאה
+# סדרתית אחת, לא וקטוריזביליים.
+STREAK_SMALL_BODY_CODE = """\
+# strategy: streak_small_body
+# Trigger bar t - all must hold:
+#   1. Down streak: bars t-MIN_STREAK to t-1 each made a lower low than the
+#      bar before them (low[i] < low[i-1] for every i in that span) - at
+#      least MIN_STREAK in a row. Bar t itself may also make a lower low
+#      (allowed, not required and not excluded).
+#   2. Small body: body[t] <= BODY_RATIO * body[t-1], and body[t-1] > 0.
+#      body = abs(close - open).
+#   3. Below SMA20: close[t] < SMA20[t] (20-bar simple moving average of
+#      close, plain, not session-reset).
+#   4. Lowest volume (only if USE_LOWEST_VOLUME is True): volume[t] is
+#      strictly lower than the volume of EVERY bar in the down streak - the
+#      full actual run of consecutive lower-low bars ending at t-1, not just
+#      the last MIN_STREAK of them (the streak can run longer than
+#      MIN_STREAK; this condition covers all of it). When USE_LOWEST_VOLUME
+#      is False (default), this condition is skipped entirely.
+#   Every bar from t-MIN_STREAK-1 to t must be in the same session, no gap
+#   or contract-roll date. No triggers in the first SKIP_FIRST_MINUTES
+#   minutes after the 18:00 ET session reset.
+# Waiting for entry (checked bar by bar, after bar t closes):
+#   If a bar's high > high[t]: enter long at high[t] (or at that bar's open
+#     if it opens above high[t]) - but ONLY if that bar's ET time is within
+#     [START_HOUR_ET, END_HOUR_ET) (fractional hour, e.g. 10.5 = 10:30). If
+#     the high breaks but the time is outside the window, no entry happens on
+#     this bar - the wait simply continues (NOT cancelled - low-break,
+#     replacement and session-end are the only things that cancel it).
+#   If a bar's low < low[t] before that: cancel, no trade.
+#   A bar that does both (breaks high[t] AND low[t]) -> cancel (conservative,
+#     regardless of the hour window).
+#   While waiting, a newer bar that itself qualifies as a trigger (all of the
+#     conditions above) replaces the pending one - even if the old one hadn't
+#     been broken yet.
+#   Cancelled unconditionally at session end (16:59 ET).
+# One position at a time: triggers while in a trade are ignored.
+# Exit:
+#   Stop = low[t] - STOP_BUFFER_TICKS * 0.25 (t = the trigger bar that was
+#     finally confirmed into a trade, not necessarily the first one that
+#     started the wait, if it was replaced) - or, if USE_FIXED_STOP is True,
+#     stop = entry - STOP_LOSS_PTS instead (a fixed-points stop, ignoring the
+#     trigger bar's low entirely). Everything else about the stop is
+#     unchanged either way.
+#   If USE_FIXED_TP is False (default - Hammer Swing trailing):
+#     Before activation: exit at the stop if a bar's low <= stop.
+#     Trailing activates the first time a bar's high >= entry + TRAIL_ACTIVATE.
+#     After activation: exit at the close of the first bar where that bar's
+#       low < the previous bar's low (rolling swing-low trail) - no stop
+#       floor from here on.
+#     A bar touching both stop and activation -> stop wins.
+#     Entry bar itself: exits only on close < stop (not a low touch) - entry
+#       bars whose low also touched the stop are counted separately as an
+#       "ambiguous fill" diagnostic (printed to the server log, not a column).
+#   If USE_FIXED_TP is True: trailing is OFF entirely - exit at the stop if a
+#     bar's low <= stop, OR at entry + TAKE_PROFIT_PTS if a bar's high
+#     reaches that level, whichever comes first. A bar touching both stop and
+#     take profit -> stop wins. On the entry bar itself, take profit counts
+#     only if that bar's close >= take profit (not a high touch) - the stop
+#     side of the entry bar is unchanged (close < stop).
+#   Either way: any open position is closed at 16:59 ET, at that bar's close.
+# Long only, full 24h session.
+MIN_STREAK = 5            # input
+BODY_RATIO = 0.5          # input
+STOP_BUFFER_TICKS = 1     # input
+TRAIL_ACTIVATE = 10       # input
+SKIP_FIRST_MINUTES = 30   # input
+USE_FIXED_STOP = False    # input
+STOP_LOSS_PTS = 15        # input
+START_HOUR_ET = 0.0       # input
+END_HOUR_ET = 24.0        # input
+USE_FIXED_TP = False      # input
+TAKE_PROFIT_PTS = 40      # input
+USE_LOWEST_VOLUME = False # input
+"""
+
+
+def run_streak_small_body_backtest(df: pd.DataFrame, *, cash: float = 100_000.0,
+                                    size: float = 1.0,
+                                    multiplier: float = 1.0,
+                                    slippage_ticks: float = 0.0,
+                                    commission_per_contract: float = 0.0,
+                                    market_order: bool = True,
+                                    tick_size: float = MNQ_TICK_SIZE,
+                                    min_streak: int = 5,
+                                    body_ratio: float = 0.5,
+                                    stop_buffer_ticks: float = 1.0,
+                                    trail_activate: float = 10.0,
+                                    skip_first_minutes: float = 30.0,
+                                    use_fixed_stop: bool = False,
+                                    stop_loss_pts: float = 15.0,
+                                    start_hour_et: float = 0.0,
+                                    end_hour_et: float = 24.0,
+                                    use_fixed_tp: bool = False,
+                                    take_profit_pts: float = 40.0,
+                                    use_lowest_volume: bool = False) -> dict:
+    """long-only. Trigger (וקטורי): רצף lower-lows (run-length, אותה טכניקה
+    כמו ב-sma20_base_cross שהוסר) + body קטן יחסית לבר הקודם + מתחת ל-SMA20.
+
+    המתנה-לאישור (לולאה סדרתית - "state תלוי-רצף"): כל בר הבא נבדק מול
+    ה-trigger הממתין הנוכחי (שבירת high=כניסה, שבירת low=ביטול, שניהם באותו
+    בר=ביטול שמרני); trigger חדש-יותר-כשיר מחליף את הממתין הישן בכל רגע (גם
+    אם הישן עוד לא נשבר - נבדק אחרי שהבר הנוכחי לא הביא לכניסה/ביטול-סופי);
+    ביטול מוחלט ב-16:59 ET.
+
+    Exit (Hammer Swing trailing) - אותו רעיון-עומק ואותם helper-ים (עצמאיים,
+    לא משותפים) בדיוק כמו run_vwap_band2_retest_backtest שהוסר: stage1/stage2
+    + is_1659 + "ambiguous fill" diagnostic בבר-הכניסה. swing_low_break כאן
+    הוא low[i]<low[i-1] (לא close<low[i-1]) - אותה מוסכמה מקורית בדיוק כמו
+    run_hammer_swing_exit_backtest למעלה בקובץ הזה.
+
+    use_fixed_stop=True: ה-stop ההתחלתי הוא entry-stop_loss_pts במקום
+    low[t_trig]-stop_buffer_ticks*tick - שינוי יחיד, נקודתי, בנוסחת stop_level
+    בלבד; כל שאר ה-exit (trailing/tie-break/entry-bar-rule/session-close)
+    זהה לגמרי. ברירת המחדל (False) שומרת על ההתנהגות הקיימת ללא שינוי.
+
+    start_hour_et/end_hour_et: מגבילים מתי מותר להיכנס לעסקה (שעה שברית ET
+    של בר-הכניסה, לא של בר-הטריגר) - [start,end). אם high[t] נשבר אבל השעה
+    מחוץ לטווח, הכניסה פשוט לא קורית באותו בר וההמתנה ממשיכה (לא מבוטלת -
+    רק low-break/trigger-חדש-מחליף/16:59 מבטלים). ברירת המחדל 0.0-24.0 היא
+    חלון שתמיד פתוח - שום שינוי בהתנהגות.
+
+    use_fixed_tp=True: trailing כבוי לגמרי - חיפוש יחיד (לא דו-שלבי) בין stop
+    ל-entry+take_profit_pts, "stop מנצח בתיקו" (נבדק ראשון, אותה מוסכמה כמו
+    בכל מקום בקובץ הזה), בר-כניסה חריג לפי close (stop: close<stop, TP:
+    close>=TP - לא low/high touch). משתמש-מחדש ב-find_stage1 (אותו helper
+    עצמו, ללא שינוי) - הוא כבר מחפש בדיוק את התנאי המשולב הנדרש
+    (low<=stop | is_1659 | high>=X); רק הפרשנות של "X נמצא" שונה כאן
+    (יציאת-TP סופית, לא "הפעל trailing ועבור לשלב 2").
+
+    use_lowest_volume=True: volume[t] חייב להיות נמוך-ממש מהמינימום על פני כל
+    הריצה-בפועל של lower-lows שמסתיימת ב-t-1 (לא רק MIN_STREAK האחרונים -
+    הריצה יכולה להיות ארוכה יותר) - משתמש-מחדש ב-group_id2/group_start2 של
+    חישוב ה-streak עצמו (אותו group-reset בדיוק), רק עם cummin על הווליום
+    (ברים שאינם lower-low עצמם מוסטים ל-inf כדי לא להשפיע על המינימום) במקום
+    cumcount - וקטורי לגמרי, בלי צורך בלולאה נוספת."""
+    if df is None or len(df) < 100:
+        raise StrategyCompileError("אין מספיק נרות להרצה")
+    print(f"Backtest starting on {len(df)} bars from {df.index[0]} to {df.index[-1]}", flush=True)
+
+    min_streak_i = int(min_streak)
+
+    times = df.index.to_numpy()
+    idx = df.index
+    open_ = df["Open"].to_numpy(dtype=float)
+    high = df["High"].to_numpy(dtype=float)
+    low = df["Low"].to_numpy(dtype=float)
+    close = df["Close"].to_numpy(dtype=float)
+    volume = df["Volume"].to_numpy(dtype=float)
+    n = len(close)
+    sma = pd.Series(close).rolling(20).mean().to_numpy()
+    body = np.abs(close - open_)
+
+    # פער בין ברים ותאריכי-גלגול חוזה - אותו קוד בדיוק שחוזר בכל מנוע בקובץ
+    # הזה (הועתק, לא שותף - אין helper משותף למנועים המובנים כאן).
+    time_diff_min = np.empty(n)
+    time_diff_min[0] = 1.0
+    if n > 1:
+        time_diff_min[1:] = np.diff(times) / np.timedelta64(1, "m")
+    has_gap_before = ~np.isclose(time_diff_min, 1.0, atol=1e-6)
+    has_gap_before[0] = True
+
+    roll_dates: set = set()
+    rolls_path = Path(__file__).resolve().parent.parent / "data_cache" / "MNQ_rolls.json"
+    if rolls_path.exists():
+        try:
+            rolls_data = json.loads(rolls_path.read_text(encoding="utf-8"))
+            roll_dates = set(pd.to_datetime([r["date"] for r in rolls_data.get("rolls", [])]).date)
+        except (json.JSONDecodeError, OSError, KeyError):
+            roll_dates = set()
+    bar_date = idx.date
+    is_roll_day = np.array([d in roll_dates for d in bar_date]) if roll_dates else np.zeros(n, dtype=bool)
+
+    sess_date_vals = session_date_series(idx).to_numpy()
+    is_1659 = (idx.hour.to_numpy() == 16) & (idx.minute.to_numpy() == 59)
+    minutes_since_session_start = (times - (sess_date_vals - np.timedelta64(6, "h"))) / np.timedelta64(1, "m")
+    time_ok = minutes_since_session_start >= float(skip_first_minutes)
+
+    contiguous_pair = np.zeros(n, dtype=bool)
+    contiguous_pair[1:] = (
+        (sess_date_vals[1:] == sess_date_vals[:-1])
+        & (~has_gap_before[1:])
+        & (~is_roll_day[1:]) & (~is_roll_day[:-1])
+    )
+    reset = ~contiguous_pair
+    group_start = np.zeros(n, dtype=np.int64)
+    nz = np.where(reset)[0]
+    group_start[nz] = nz
+    group_start = np.maximum.accumulate(group_start)
+    valid_run = np.arange(n) - group_start
+
+    # רצף lower-lows (run-length) - אותה טכניקה בדיוק כמו "בארים מתחת לרצועה"
+    # ב-sma20_base_cross שהוסר: lower_low_step[i]=low[i]<low[i-1]; ריצה
+    # מתחילה-מחדש ב-i גם כש-i-1 לא היה בעצמו lower-low (לא רק כשהצמד לא
+    # רציף-סשן/פער/גלגול) - אחרת ריצה הייתה "ממשיכה" בטעות דרך בר שלא
+    # באמת המשיך את הירידה.
+    lower_low_step = np.zeros(n, dtype=bool)
+    lower_low_step[1:] = low[1:] < low[:-1]
+    lower_low_step_prev = np.zeros(n, dtype=bool)
+    lower_low_step_prev[1:] = lower_low_step[:-1]
+    start_of_run = lower_low_step & (~contiguous_pair | ~lower_low_step_prev)
+    group_id2 = np.cumsum(start_of_run)
+    group_start2 = np.zeros(n, dtype=np.int64)
+    nz2 = np.where(start_of_run)[0]
+    group_start2[nz2] = nz2
+    group_start2 = np.maximum.accumulate(group_start2)
+    run_pos2 = np.arange(n) - group_start2 + 1
+    streak = np.where(lower_low_step, run_pos2, 0)
+
+    # מינימום-ווליום על פני הריצה-בפועל (לא רק MIN_STREAK האחרונים) - אותו
+    # group_id2 בדיוק (אותם reset-points כמו הריצה עצמה), cummin על הווליום
+    # עם ברים שאינם lower-low מוסטים ל-inf (לא יכולים "לנצח" את המינימום,
+    # אבל גם לא נשאלים בפועל - streak_min_volume נקרא רק בברים lower_low).
+    vol_for_streak = np.where(lower_low_step, volume, np.inf)
+    streak_min_volume = pd.Series(vol_for_streak).groupby(group_id2).cummin().to_numpy()
+
+    down_streak_ok = np.zeros(n, dtype=bool)
+    down_streak_ok[1:] = streak[:-1] >= min_streak_i  # ריצה המסתיימת ב-t-1, נקראת ב-t
+
+    body_prev = np.zeros(n, dtype=float)
+    body_prev[1:] = body[:-1]
+    small_body_ok = (body <= float(body_ratio) * body_prev) & (body_prev > 0)
+
+    below_sma_ok = close < sma
+
+    full_valid = valid_run >= (min_streak_i + 1)
+
+    candidate_pre_volume = down_streak_ok & small_body_ok & below_sma_ok & full_valid & time_ok
+
+    lowest_volume_ok = np.zeros(n, dtype=bool)
+    lowest_volume_ok[1:] = volume[1:] < streak_min_volume[:-1]  # streak ending at t-1, נקרא ב-t
+
+    if bool(use_lowest_volume):
+        candidate = candidate_pre_volume & lowest_volume_ok
+    else:
+        candidate = candidate_pre_volume
+
+    n_pre_volume = int(candidate_pre_volume.sum())
+    n_also_lowest = int((candidate_pre_volume & lowest_volume_ok).sum())
+    pct_also_lowest = 100.0 * n_also_lowest / n_pre_volume if n_pre_volume else float("nan")
+    print(f"of {n_pre_volume} trigger bars passing all other conditions, {n_also_lowest} "
+          f"({pct_also_lowest:.2f}%) also had the lowest volume in the streak", flush=True)
+
+    # שעון-כניסה (ET) - שעה שברית של בר-הכניסה, לא של בר-הטריגר. ברירת המחדל
+    # 0.0-24.0 היא חלון תמיד-פתוח (תואם כל בר).
+    frac_hour = idx.hour.to_numpy().astype(float) + idx.minute.to_numpy().astype(float) / 60.0
+    hour_ok = (frac_hour >= float(start_hour_et)) & (frac_hour < float(end_hour_et))
+
+    swing_low_break = np.zeros(n, dtype=bool)
+    swing_low_break[1:] = low[1:] < low[:-1]
+
+    def find_stage1(start, stop_level, arm_level):
+        """ראשון מבין: low<=stop_level / is_1659 (סגירת-סשן) / high>=arm_level -
+        חלון-חיפוש-גדל, אותה טכניקה כמו בכל מנוע בקובץ הזה."""
+        chunk = 4096
+        pos = start
+        while pos < n:
+            end = min(n, pos + chunk)
+            hit = (low[pos:end] <= stop_level) | is_1659[pos:end] | (high[pos:end] >= arm_level)
+            if hit.any():
+                return pos + int(np.argmax(hit))
+            pos = end
+            chunk *= 4
+        return None
+
+    def find_stage2(start):
+        """ראשון מבין: swing_low_break / is_1659 - בלי stop בכלל אחרי activation."""
+        chunk = 4096
+        pos = start
+        while pos < n:
+            end = min(n, pos + chunk)
+            hit = swing_low_break[pos:end] | is_1659[pos:end]
+            if hit.any():
+                return pos + int(np.argmax(hit))
+            pos = end
+            chunk *= 4
+        return None
+
+    trades: list[dict] = []
+    ambiguous_entry_bar_count = 0
+    pending: int | None = None
+    pos = 1
+    while pos < n:
+        if pending is None:
+            if candidate[pos]:
+                pending = pos
+            pos += 1
+            continue
+
+        t_trig = pending
+
+        if is_1659[pos]:
+            # ביטול מוחלט ב-16:59 - גם אם הבר הזה עצמו trigger כשיר, אין מקום
+            # להמתין יותר באותו סשן (סגירת-סשן גוברת).
+            pending = pos if candidate[pos] else None
+            pos += 1
+            continue
+
+        broke_high = high[pos] > high[t_trig]
+        broke_low = low[pos] < low[t_trig]
+
+        if broke_high and broke_low:
+            pending = pos if candidate[pos] else None  # ביטול שמרני
+            pos += 1
+            continue
+
+        if broke_high and hour_ok[pos]:
+            entry_pos = pos
+            entry_price = float(open_[entry_pos]) if open_[entry_pos] > high[t_trig] else float(high[t_trig])
+            if use_fixed_stop:
+                stop_level = entry_price - float(stop_loss_pts)
+            else:
+                stop_level = float(low[t_trig]) - float(stop_buffer_ticks) * float(tick_size)
+
+            if low[entry_pos] <= stop_level:
+                ambiguous_entry_bar_count += 1
+
+            exit_pos = exit_reason = exit_price = None
+            if use_fixed_tp:
+                # trailing כבוי לגמרי - חיפוש יחיד בין stop ל-TP קבוע, אותו
+                # helper (find_stage1) בלי stage2 בכלל.
+                tp_level = entry_price + float(take_profit_pts)
+                if close[entry_pos] < stop_level:
+                    exit_pos, exit_price, exit_reason = entry_pos, float(close[entry_pos]), "STOP"
+                elif close[entry_pos] >= tp_level:
+                    exit_pos, exit_price, exit_reason = entry_pos, float(close[entry_pos]), "TP"
+                elif is_1659[entry_pos]:
+                    exit_pos, exit_price, exit_reason = entry_pos, float(close[entry_pos]), "SESSION_END"
+                else:
+                    s1 = find_stage1(entry_pos + 1, stop_level, tp_level)
+                    if s1 is None:
+                        exit_pos, exit_price, exit_reason = n - 1, float(close[n - 1]), "DATA_END"
+                    elif low[s1] <= stop_level:
+                        exit_pos, exit_price, exit_reason = s1, stop_level, "STOP"
+                    elif is_1659[s1]:
+                        exit_pos, exit_price, exit_reason = s1, float(close[s1]), "SESSION_END"
+                    else:  # high[s1] >= tp_level
+                        exit_pos, exit_price, exit_reason = s1, tp_level, "TP"
+            else:
+                arm_level = entry_price + float(trail_activate)
+                if close[entry_pos] < stop_level:
+                    exit_pos, exit_price, exit_reason = entry_pos, float(close[entry_pos]), "STOP"
+                elif is_1659[entry_pos]:
+                    exit_pos, exit_price, exit_reason = entry_pos, float(close[entry_pos]), "SESSION_END"
+                elif high[entry_pos] >= arm_level:
+                    s2 = find_stage2(entry_pos + 1)
+                    if s2 is None:
+                        exit_pos, exit_price, exit_reason = n - 1, float(close[n - 1]), "DATA_END"
+                    elif is_1659[s2]:
+                        exit_pos, exit_price, exit_reason = s2, float(close[s2]), "SESSION_END"
+                    else:
+                        exit_pos, exit_price, exit_reason = s2, float(close[s2]), "TRAIL"
+                else:
+                    s1 = find_stage1(entry_pos + 1, stop_level, arm_level)
+                    if s1 is None:
+                        exit_pos, exit_price, exit_reason = n - 1, float(close[n - 1]), "DATA_END"
+                    elif low[s1] <= stop_level:
+                        exit_pos, exit_price, exit_reason = s1, stop_level, "STOP"
+                    elif is_1659[s1]:
+                        exit_pos, exit_price, exit_reason = s1, float(close[s1]), "SESSION_END"
+                    else:  # high[s1] >= arm_level - activation
+                        s2 = find_stage2(s1 + 1)
+                        if s2 is None:
+                            exit_pos, exit_price, exit_reason = n - 1, float(close[n - 1]), "DATA_END"
+                        elif is_1659[s2]:
+                            exit_pos, exit_price, exit_reason = s2, float(close[s2]), "SESSION_END"
+                        else:
+                            exit_pos, exit_price, exit_reason = s2, float(close[s2]), "TRAIL"
+
+            trades.append({
+                "trigger_pos": t_trig, "entry_pos": entry_pos, "exit_pos": exit_pos,
+                "exit_reason": exit_reason, "stop_level": stop_level,
+                "raw_entry_price": entry_price, "raw_exit_price": float(exit_price),
+            })
+            pending = None
+            pos = exit_pos + 1
+            continue
+
+        if broke_low:
+            pending = pos if candidate[pos] else None
+            pos += 1
+            continue
+
+        # לא שבר high ולא low - trigger חדש-יותר-כשיר עדיין מחליף את הממתין.
+        if candidate[pos]:
+            pending = pos
+        pos += 1
+
+    print(f"ambiguous entry-bar fills (low touched stop, close did not): "
+          f"{ambiguous_entry_bar_count} of {len(trades)} trades", flush=True)
+
+    n_trades = len(trades)
+    entry_idx_arr = np.array([t["entry_pos"] for t in trades], dtype=np.int64)
+    exit_idx_arr = np.array([t["exit_pos"] for t in trades], dtype=np.int64)
+    trigger_idx_arr = np.array([t["trigger_pos"] for t in trades], dtype=np.int64)
+    raw_entry_prices_arr = np.array([t["raw_entry_price"] for t in trades], dtype=float)
+    raw_exit_prices_arr = np.array([t["raw_exit_price"] for t in trades], dtype=float)
+    exit_reason_arr = np.array([t["exit_reason"] for t in trades], dtype=object)
+    stop_level_arr = np.array([t["stop_level"] for t in trades], dtype=float)
+
+    # long: סליפג' גרוע = כניסה יקרה יותר, יציאה זולה יותר - אותה מוסכמה בדיוק
+    # כמו שאר המנועים. עמלה נגבית פעמיים כרגיל.
+    slippage_amount = (float(slippage_ticks) * float(tick_size)) if market_order else 0.0
+    entry_prices_arr = raw_entry_prices_arr + slippage_amount
+    exit_prices_arr = raw_exit_prices_arr - slippage_amount
+    pnl = (exit_prices_arr - entry_prices_arr) * size * multiplier
+    commission_total = float(commission_per_contract) * size * 2.0
+    pnl = pnl - commission_total
+    return_frac = np.divide(
+        exit_prices_arr - entry_prices_arr, entry_prices_arr,
+        out=np.zeros(n_trades), where=entry_prices_arr != 0,
+    )
+
+    times_index = df.index
+    entry_times = times_index[entry_idx_arr] if n_trades else pd.DatetimeIndex([])
+    exit_times = times_index[exit_idx_arr] if n_trades else pd.DatetimeIndex([])
+    trigger_times = times_index[trigger_idx_arr] if n_trades else pd.DatetimeIndex([])
+
+    position_delta = np.zeros(n)
+    np.add.at(position_delta, entry_idx_arr, 1.0)
+    np.add.at(position_delta, exit_idx_arr, -1.0)
+    position_flag = np.cumsum(position_delta)
+
+    entry_price_series = pd.Series(np.nan, index=np.arange(n))
+    entry_price_series.iloc[entry_idx_arr] = entry_prices_arr
+    entry_price_ffilled = entry_price_series.ffill().to_numpy()
+    unrealized = np.where(position_flag > 0, (close - entry_price_ffilled) * size * multiplier, 0.0)
+
+    realized_pnl_step = np.zeros(n)
+    np.add.at(realized_pnl_step, exit_idx_arr, pnl)
+    realized_pnl_cum = np.cumsum(realized_pnl_step)
+
+    equity_curve = cash + realized_pnl_cum + unrealized
+    running_max = np.maximum.accumulate(equity_curve)
+    drawdown_pct = np.where(running_max > 0, (equity_curve - running_max) / running_max * 100, 0.0)
+    max_dd_pct = float(drawdown_pct.min()) if n else 0.0
+
+    equity_final = cash + float(pnl.sum())
+    return_total_pct = (equity_final - cash) / cash * 100 if cash else 0.0
+
+    first_close = float(close[0]) if n else 0.0
+    last_close = float(close[-1]) if n else 0.0
+    buy_hold_pct = ((last_close - first_close) / first_close * 100) if first_close else 0.0
+
+    trades_df = pd.DataFrame({
+        "EntryTime": pd.to_datetime(entry_times),
+        "ExitTime": pd.to_datetime(exit_times),
+        "TriggerTime": pd.to_datetime(trigger_times),
+        "EntryPrice": entry_prices_arr,
+        "ExitPrice": exit_prices_arr,
+        "Size": np.full(n_trades, size),  # תמיד long
+        "PnL": pnl,
+        "ReturnPct": return_frac,
+        "ExitReason": exit_reason_arr,
+        "StopLevel": stop_level_arr,
+        "StopDistance": raw_entry_prices_arr - stop_level_arr,
+    })
+
+    return {
+        "Equity Final [$]": equity_final,
+        "Return [%]": return_total_pct,
+        "Max. Drawdown [%]": max_dd_pct,
+        "Buy & Hold Return [%]": buy_hold_pct,
+        "Sharpe Ratio": None,
+        "Sortino Ratio": None,
+        "_trades": trades_df,
+    }
+
+
+# =================================================================== first_hour_momentum
+# מנוע עצמאי לגמרי (אותה מוסכמה כמו כל מנוע בקובץ הזה) - אבל בצורה שונה
+# מהותית משאר המנועים: RTH בלבד, "יום מסחר מלא" (390 ברי-RTH רצופים, לא
+# יום-גלגול) - בדיוק כמו research/first_hour_test.py, לא מודל-הסשן
+# (18:00 ET reset) של שאר הקובץ. לכל-היותר עסקה אחת ביום (long או short,
+# אף פעם שניהם) - אין "position אחד בכל רגע" לנהל כי אין כלל חפיפה אפשרית.
+FIRST_HOUR_MOMENTUM_CODE = """\
+# strategy: first_hour_momentum
+# RTH only (09:30-16:00 ET), full trading days only (exactly 390 consecutive
+#   1-minute RTH bars that day, not a contract-roll date) - same filter as
+#   research/first_hour_test.py.
+# First hour: 09:30 bar's open -> 10:30 bar's open.
+#   First hour UP and ENABLE_LONG: long at the 10:30 bar's open.
+#   First hour DOWN and ENABLE_SHORT: short at the 10:30 bar's open.
+#   Flat first hour, or the matching direction disabled: no trade.
+# Exit: close of the 15:59 bar, unless the stop is hit first - checked on
+#   every bar from the 10:30 entry bar itself through 15:59 inclusive (no
+#   entry-bar exception) - exit AT the stop on a hit.
+#   Stop (long) = first-hour low - 1 tick, or entry*(1-STOP_PCT/100) if
+#     USE_STRUCTURAL_STOP is False.
+#   Stop (short) = first-hour high + 1 tick, or entry*(1+STOP_PCT/100).
+# ADD-ON (optional, ENABLE_ADD_ON): at most one per day, same size as the
+#   base entry. LONG day only, and only if the base entry is still open
+#   (not yet stopped): YH = previous full trading day's RTH high. Eligible
+#   only if today did not open above YH and no first-hour (09:30-10:29) bar
+#   had High > YH. After the 10:30 entry bar, the first bar with High > YH
+#   adds a long at YH + 1 tick (or that bar's open if it opens above). SHORT
+#   day mirrors with YL = previous day's RTH low. ADD_STOP_SHARED True: the
+#   add-on uses the base trade's own stop (both exit together on a hit).
+#   False: the add-on gets its own stop = its own entry -/+ ADD_STOP_PCT%,
+#   checked independently from its own entry bar through 15:59 inclusive.
+# USE_30M_TRAIL (optional): replaces "hold to 16:00" with a 30-min bar
+#   trailing exit for EACH leg independently (base and add-on, if any). 11
+#   fixed, non-overlapping 30-min blocks from 10:30 (same grid for both
+#   legs). A leg's own hard stop (its normal stop above) is checked every
+#   1-minute bar as the floor throughout. Once that leg's OWN +1R is
+#   touched intrabar (R = that leg's entry to its own stop), it is armed;
+#   from the block containing the trigger onward, it exits at the close of
+#   the first block whose Close breaks beyond the PREVIOUS block's Low
+#   (long) / High (short). ExitReason for a trailing exit is "TRAIL30".
+# MAX_R_PCT (0 = off): skip the WHOLE day (base and add-on both) if the
+#   base's stop distance R exceeds MAX_R_PCT% of the entry price.
+# MIN_FH_PCT (0 = off): skip the whole day if abs(first-hour move) is below
+#   MIN_FH_PCT% of the 09:30 open.
+# At most one base trade per day (plus its optional add-on).
+ENABLE_LONG = True          # input
+ENABLE_SHORT = True         # input
+USE_STRUCTURAL_STOP = True  # input
+STOP_PCT = 0.5              # input
+ENABLE_ADD_ON = True        # input
+ADD_STOP_SHARED = False     # input
+ADD_STOP_PCT = 0.5          # input
+USE_30M_TRAIL = True        # input
+MAX_R_PCT = 1.0             # input
+MIN_FH_PCT = 0.125          # input
+"""
+
+
+def run_first_hour_momentum_backtest(df: pd.DataFrame, *, cash: float = 100_000.0,
+                                      size: float = 1.0,
+                                      multiplier: float = 1.0,
+                                      slippage_ticks: float = 0.0,
+                                      commission_per_contract: float = 0.0,
+                                      market_order: bool = True,
+                                      tick_size: float = MNQ_TICK_SIZE,
+                                      enable_long: bool = True,
+                                      enable_short: bool = True,
+                                      use_structural_stop: bool = True,
+                                      stop_pct: float = 0.5,
+                                      enable_add_on: bool = True,
+                                      add_stop_shared: bool = False,
+                                      add_stop_pct: float = 0.5,
+                                      use_30m_trail: bool = True,
+                                      max_r_pct: float = 1.0,
+                                      min_fh_pct: float = 0.125) -> dict:
+    """אותו היגיון בדיוק כמו research/first_hour_test.py (long) ו-
+    research/first_hour_short_test.py (short) - RTH בלבד, "יום מסחר מלא"
+    (390 ברי-RTH רצופים, לא יום-גלגול), לא session/18:00-ET כמו שאר המנועים
+    בקובץ הזה. ה-stop נבדק על low/high בכל בר מ-10:30 (כולל) עד 15:59
+    (כולל) - בלי יוצא-מהכלל לבר-הכניסה (אותה מוסכמה בדיוק כמו simulate()/
+    simulate_short() במחקר - לא כמו find_exit_long/short בסקריפטי yhigh_*
+    האחרים, שיש להם כלל-close נפרד לבר-הכניסה).
+
+    Size חתום (+size ל-long, -size ל-short): נוסחת pnl=(exit-entry)*size*
+    multiplier עובדת נכון משני הכיוונים בלי branch נפרד, ו-to_markers()
+    כבר תומך בזה גנרית (is_long = Size>0) - בלי שום שינוי נדרש שם.
+
+    מיקומי entry/exit הם אינדקסים-מוחלטים במערך-המלא (df) מהתחלה - לא
+    local-position בתוך היום - כדי ש-entry_idx_arr/exit_idx_arr בסוף יהיו
+    כבר תקפים ישירות לבניית position_flag/unrealized, בלי מיפוי נוסף."""
+    if df is None or len(df) < 100:
+        raise StrategyCompileError("אין מספיק נרות להרצה")
+    print(f"Backtest starting on {len(df)} bars from {df.index[0]} to {df.index[-1]}", flush=True)
+
+    idx_full = df.index
+    open_full = df["Open"].to_numpy(dtype=float)
+    high_full = df["High"].to_numpy(dtype=float)
+    low_full = df["Low"].to_numpy(dtype=float)
+    close_full = df["Close"].to_numpy(dtype=float)
+    n_full = len(close_full)
+
+    def _bar30_trail_exit(direction, entry_price, hard_stop, R, entry_local, abspos):
+        """ראו research/first_hour_combo_test.py (sim_bar30_trailing_leg) - אותו
+        היגיון בדיוק: ה-stop הקשיח של הרגל (hard_stop) נבדק בכל בר כמו תמיד; ברגע
+        שה-R *של הרגל הזו* (entry_price->hard_stop) נוגע תוך-יומית, "armed", ומ-
+        הבלוק שמכיל את הטריגר ואילך יוצאים בסגירה של הבלוק הראשון שסוגר מעבר
+        לשפל/שיא הבלוק הקודם (רשת-30-דקות קבועה מ-10:30, זהה לשתי הרגליים)."""
+        r_trigger = entry_price + R if direction == "LONG" else entry_price - R
+        armed = False
+        for k in range(entry_local, 390):
+            p = int(abspos[k])
+            if direction == "LONG":
+                if low_full[p] <= hard_stop:
+                    return p, hard_stop, "STOP"
+            else:
+                if high_full[p] >= hard_stop:
+                    return p, hard_stop, "STOP"
+            if not armed:
+                if direction == "LONG" and high_full[p] >= r_trigger:
+                    armed = True
+                elif direction == "SHORT" and low_full[p] <= r_trigger:
+                    armed = True
+            if (k - 60) % 30 == 29:
+                block_idx = (k - 60) // 30
+                if armed and block_idx >= 1:
+                    prev_abs = abspos[60 + 30 * (block_idx - 1): 60 + 30 * (block_idx - 1) + 30]
+                    prev_low = float(low_full[prev_abs].min())
+                    prev_high = float(high_full[prev_abs].max())
+                    close_p = float(close_full[p])
+                    if direction == "LONG" and close_p < prev_low:
+                        return p, close_p, "TRAIL30"
+                    if direction == "SHORT" and close_p > prev_high:
+                        return p, close_p, "TRAIL30"
+        last_p = int(abspos[389])
+        return last_p, float(close_full[last_p]), "TIME"
+
+    minute_of_day = idx_full.hour.to_numpy() * 60 + idx_full.minute.to_numpy()
+    rth_mask = (minute_of_day >= 9 * 60 + 30) & (minute_of_day < 16 * 60)
+    rth_abs = np.where(rth_mask)[0]
+    rth_dates = idx_full[rth_mask].date
+
+    roll_dates: set = set()
+    rolls_path = Path(__file__).resolve().parent.parent / "data_cache" / "MNQ_rolls.json"
+    if rolls_path.exists():
+        try:
+            rolls_data = json.loads(rolls_path.read_text(encoding="utf-8"))
+            roll_dates = set(pd.to_datetime([r["date"] for r in rolls_data.get("rolls", [])]).date)
+        except (json.JSONDecodeError, OSError, KeyError):
+            roll_dates = set()
+
+    # קיבוץ-לפי-יום של המיקומים-המוחלטים (לא local) - "יום מסחר מלא" =
+    # בדיוק 390 ברי-RTH רצופים (ממילא רציפים כי rth_mask שומר על סדר
+    # כרונולוגי), לא יום-גלגול.
+    date_to_abspos: dict = {}
+    if len(rth_abs):
+        order = np.argsort(rth_dates, kind="stable")
+        sorted_dates = rth_dates[order]
+        sorted_abs = rth_abs[order]
+        uniq_dates, start_idx, counts = np.unique(sorted_dates, return_index=True, return_counts=True)
+        for ud, si, cnt in zip(uniq_dates, start_idx, counts):
+            if cnt == 390 and ud not in roll_dates:
+                date_to_abspos[ud] = sorted_abs[si:si + cnt]
+
+    sorted_dates = sorted(date_to_abspos.keys())
+    # enable_add_on או use_30m_trail: מדלגים על היום הראשון בדאטה כולו (אין לו
+    # "יום קודם" שממנו YH/YL נגזרים) - בדיוק כמו research/first_hour_addon_test.py
+    # ו-research/first_hour_combo_test.py (שם ה-add-on, ה-base וה-30-min-trailing
+    # תמיד נבדקים יחד באותה לולאת-ימים, אז הדילוג הזה חל גם על קונפיגורציות בלי
+    # add-on בכלל - config 2 של first_hour_combo_test.py, 30m-trailing בלי add-on,
+    # כן מדלג על היום הראשון, רק כי זה אותו לולאת-ימים ששאר הקונפיגורציות שם
+    # משתמשות בה). כש-enable_add_on וגם use_30m_trail כבויים (ברירת המחדל של
+    # שניהם) הלולאה ממשיכה לכלול את היום הזה בדיוק כמו קודם - "התוצאות חייבות
+    # להתאים ל-baseline הקיים" כששניהם False.
+    start_i = 1 if (enable_add_on or use_30m_trail) else 0
+    trades: list[dict] = []
+    for i in range(start_i, len(sorted_dates)):
+        d = sorted_dates[i]
+        abspos = date_to_abspos[d]
+        rth_open = float(open_full[abspos[0]])
+        price_1030 = float(open_full[abspos[60]])
+        is_up = price_1030 > rth_open
+        is_down = price_1030 < rth_open
+
+        if is_up and enable_long:
+            direction = "LONG"
+        elif is_down and enable_short:
+            direction = "SHORT"
+        else:
+            continue
+
+        entry_pos = int(abspos[60])
+        entry_price = price_1030
+        if direction == "LONG":
+            if use_structural_stop:
+                first_hour_low = float(low_full[abspos[0:60]].min())
+                stop_level = first_hour_low - float(tick_size)
+            else:
+                stop_level = entry_price * (1 - float(stop_pct) / 100.0)
+        else:
+            if use_structural_stop:
+                first_hour_high = float(high_full[abspos[0:60]].max())
+                stop_level = first_hour_high + float(tick_size)
+            else:
+                stop_level = entry_price * (1 + float(stop_pct) / 100.0)
+
+        # MAX_R_PCT / MIN_FH_PCT (0 = כבוי): דילוג על היום *כולו* - גם ה-base
+        # וגם ה-add-on (ה-continue מדלג גם על בלוק ה-add-on למטה, באותה
+        # איטרציה) - ראו research/first_hour_filter_grid_test.py.
+        if float(max_r_pct) > 0 or float(min_fh_pct) > 0:
+            r_base_pct = abs(entry_price - stop_level) / entry_price * 100.0 if entry_price else 0.0
+            fh_move_pct = abs(price_1030 - rth_open) / rth_open * 100.0 if rth_open else 0.0
+            if (float(max_r_pct) > 0 and r_base_pct > float(max_r_pct)) or \
+               (float(min_fh_pct) > 0 and fh_move_pct < float(min_fh_pct)):
+                continue
+
+        exit_pos = exit_price = exit_reason = None
+        stop_hit_local_k = None
+        for k in range(60, 390):
+            p = int(abspos[k])
+            if direction == "LONG":
+                if low_full[p] <= stop_level:
+                    exit_pos, exit_price, exit_reason = p, stop_level, "STOP"
+                    stop_hit_local_k = k
+                    break
+            else:
+                if high_full[p] >= stop_level:
+                    exit_pos, exit_price, exit_reason = p, stop_level, "STOP"
+                    stop_hit_local_k = k
+                    break
+        base_stopped = exit_pos is not None
+        if exit_pos is None:
+            exit_pos = int(abspos[389])
+            exit_price = float(close_full[abspos[389]])
+            exit_reason = "TIME"
+
+        # stop_hit_local_k/base_stopped למעלה נשארים מבוססים על ה-stop הקבוע
+        # הרגיל בלבד (לא מושפעים מ-use_30m_trail) - זו אותה "הפניה קבועה"
+        # שמשמשת לזכאות ה-add-on (config-independent, ראו המחקר). use_30m_trail
+        # רק מחליף את ה-exit בפועל של הרגל הזו (PnL/תצוגה), לא את חלון הזכאות.
+        if use_30m_trail:
+            R_base = abs(entry_price - stop_level)
+            exit_pos, exit_price, exit_reason = _bar30_trail_exit(
+                direction, entry_price, stop_level, R_base, 60, abspos)
+
+        trades.append({
+            "entry_pos": entry_pos, "exit_pos": exit_pos, "exit_reason": exit_reason,
+            "direction": direction,
+            "raw_entry_price": entry_price, "raw_exit_price": float(exit_price),
+            "leg": "BASE",
+        })
+
+        # ---------------------------------------------------------- ADD-ON
+        # ראו research/first_hour_addon_test.py (_find_addon_trigger /
+        # _addon_leg_shared_stop / _addon_leg_own_stop) - אותו היגיון בדיוק,
+        # רק עם אינדקסים מוחלטים (abspos) במקום מערך days נפרד.
+        if enable_add_on and i > 0:
+            prev_abspos = date_to_abspos[sorted_dates[i - 1]]
+            limit_local = stop_hit_local_k if base_stopped else 390  # גבול עליון לא-כולל
+            if limit_local > 61:
+                addon_entry_local = None
+                addon_entry_pos = None
+                addon_entry_price = None
+                if direction == "LONG":
+                    yh = float(high_full[prev_abspos].max())
+                    first_hour_highs = high_full[abspos[0:60]]
+                    if rth_open <= yh and not (first_hour_highs > yh).any():
+                        for k in range(61, limit_local):
+                            p = int(abspos[k])
+                            if high_full[p] > yh:
+                                trigger_level = yh + float(tick_size)
+                                bar_open = float(open_full[p])
+                                addon_entry_price = bar_open if bar_open > trigger_level else trigger_level
+                                addon_entry_local, addon_entry_pos = k, p
+                                break
+                else:
+                    yl = float(low_full[prev_abspos].min())
+                    first_hour_lows = low_full[abspos[0:60]]
+                    if rth_open >= yl and not (first_hour_lows < yl).any():
+                        for k in range(61, limit_local):
+                            p = int(abspos[k])
+                            if low_full[p] < yl:
+                                trigger_level = yl - float(tick_size)
+                                bar_open = float(open_full[p])
+                                addon_entry_price = bar_open if bar_open < trigger_level else trigger_level
+                                addon_entry_local, addon_entry_pos = k, p
+                                break
+
+                if addon_entry_local is not None:
+                    # ה-stop הקשיח המוקצה לרגל הזו - משותף (base) או עצמאי (own%)
+                    # - בלי שום קשר ל-use_30m_trail: זה תמיד הרצפה שה-trailing
+                    # (אם מופעל) בודק מעליה, ובדיוק מה ש-R של הרגל נגזר ממנו.
+                    if add_stop_shared:
+                        addon_stop_level = stop_level
+                    else:
+                        if direction == "LONG":
+                            addon_stop_level = addon_entry_price * (1 - float(add_stop_pct) / 100.0)
+                        else:
+                            addon_stop_level = addon_entry_price * (1 + float(add_stop_pct) / 100.0)
+
+                    if use_30m_trail:
+                        R_addon = abs(addon_entry_price - addon_stop_level)
+                        addon_exit_pos, addon_exit_price, addon_exit_reason = _bar30_trail_exit(
+                            direction, addon_entry_price, addon_stop_level, R_addon,
+                            addon_entry_local, abspos)
+                    elif add_stop_shared:
+                        if base_stopped:
+                            addon_exit_pos = exit_pos
+                            addon_exit_price = addon_stop_level
+                            addon_exit_reason = "STOP"
+                        else:
+                            addon_exit_pos = int(abspos[389])
+                            addon_exit_price = float(close_full[abspos[389]])
+                            addon_exit_reason = "TIME"
+                    else:
+                        addon_exit_pos = addon_exit_price = addon_exit_reason = None
+                        for k in range(addon_entry_local, 390):
+                            p = int(abspos[k])
+                            if direction == "LONG":
+                                if low_full[p] <= addon_stop_level:
+                                    addon_exit_pos, addon_exit_price, addon_exit_reason = p, addon_stop_level, "STOP"
+                                    break
+                            else:
+                                if high_full[p] >= addon_stop_level:
+                                    addon_exit_pos, addon_exit_price, addon_exit_reason = p, addon_stop_level, "STOP"
+                                    break
+                        if addon_exit_pos is None:
+                            addon_exit_pos = int(abspos[389])
+                            addon_exit_price = float(close_full[abspos[389]])
+                            addon_exit_reason = "TIME"
+
+                    trades.append({
+                        "entry_pos": addon_entry_pos, "exit_pos": addon_exit_pos,
+                        "exit_reason": addon_exit_reason, "direction": direction,
+                        "raw_entry_price": addon_entry_price, "raw_exit_price": float(addon_exit_price),
+                        "leg": "ADD",
+                    })
+
+    n_trades = len(trades)
+    entry_idx_arr = np.array([t["entry_pos"] for t in trades], dtype=np.int64)
+    exit_idx_arr = np.array([t["exit_pos"] for t in trades], dtype=np.int64)
+    raw_entry_prices_arr = np.array([t["raw_entry_price"] for t in trades], dtype=float)
+    raw_exit_prices_arr = np.array([t["raw_exit_price"] for t in trades], dtype=float)
+    exit_reason_arr = np.array([t["exit_reason"] for t in trades], dtype=object)
+    direction_arr = np.array([t["direction"] for t in trades], dtype=object)
+    leg_arr = np.array([t["leg"] for t in trades], dtype=object)
+    signed_size = np.where(direction_arr == "LONG", size, -size) if n_trades else np.array([])
+
+    # long: כניסה יקרה יותר/יציאה זולה יותר. short: כניסה זולה יותר/יציאה
+    # יקרה יותר - שניהם "גרוע עבור הטריידר", אותה מוסכמה בדיוק כמו
+    # research/first_hour_short_test.py.
+    slippage_amount = (float(slippage_ticks) * float(tick_size)) if market_order else 0.0
+    entry_prices_arr = np.where(direction_arr == "LONG",
+                                 raw_entry_prices_arr + slippage_amount,
+                                 raw_entry_prices_arr - slippage_amount) if n_trades else np.array([])
+    exit_prices_arr = np.where(direction_arr == "LONG",
+                                raw_exit_prices_arr - slippage_amount,
+                                raw_exit_prices_arr + slippage_amount) if n_trades else np.array([])
+    # size חתום: pnl=(exit-entry)*size*multiplier נכון משני הכיוונים בלי branch.
+    pnl = (exit_prices_arr - entry_prices_arr) * signed_size * multiplier
+    commission_total = float(commission_per_contract) * np.abs(signed_size) * 2.0
+    pnl = pnl - commission_total
+    return_frac = np.divide(
+        (exit_prices_arr - entry_prices_arr) * np.sign(signed_size), entry_prices_arr,
+        out=np.zeros(n_trades), where=entry_prices_arr != 0,
+    ) if n_trades else np.array([])
+
+    times_index = df.index
+    entry_times = times_index[entry_idx_arr] if n_trades else pd.DatetimeIndex([])
+    exit_times = times_index[exit_idx_arr] if n_trades else pd.DatetimeIndex([])
+
+    # ספירת-פוזיציות-פתוחות גנרית (לא מניחה "לכל היותר פוזיציה אחת בכל רגע"):
+    # עם ADD-ON הבסיס וה-add-on יכולים להיות פתוחים בו-זמנית, אז unrealized
+    # לא יכול יותר להסתמך על ffill של "מחיר הכניסה האחרון" (היה מתעלם מהרגל
+    # השנייה כשחופפות) - net_size/net_entry_value מצטברים על פני *כל* הרגליים
+    # הפתוחות כרגע, ומתכנסים בדיוק לנוסחה הקודמת (position_flag/ffill) כש-
+    # לכל-היותר רגל אחת פתוחה בכל רגע (enable_add_on=False) - שקילות אלגברית
+    # מלאה, לא שינוי התנהגות ל-baseline.
+    position_count_delta = np.zeros(n_full)
+    np.add.at(position_count_delta, entry_idx_arr, 1.0)
+    np.add.at(position_count_delta, exit_idx_arr, -1.0)
+    position_count = np.cumsum(position_count_delta)
+
+    net_size_delta = np.zeros(n_full)
+    np.add.at(net_size_delta, entry_idx_arr, signed_size)
+    np.add.at(net_size_delta, exit_idx_arr, -signed_size)
+    net_size = np.cumsum(net_size_delta)
+
+    net_entry_value_delta = np.zeros(n_full)
+    np.add.at(net_entry_value_delta, entry_idx_arr, signed_size * entry_prices_arr)
+    np.add.at(net_entry_value_delta, exit_idx_arr, -signed_size * entry_prices_arr)
+    net_entry_value = np.cumsum(net_entry_value_delta)
+
+    unrealized = np.where(position_count > 1e-9,
+                           (close_full * net_size - net_entry_value) * multiplier, 0.0)
+
+    realized_pnl_step = np.zeros(n_full)
+    np.add.at(realized_pnl_step, exit_idx_arr, pnl)
+    realized_pnl_cum = np.cumsum(realized_pnl_step)
+
+    equity_curve = cash + realized_pnl_cum + unrealized
+    running_max = np.maximum.accumulate(equity_curve)
+    drawdown_pct = np.where(running_max > 0, (equity_curve - running_max) / running_max * 100, 0.0)
+    max_dd_pct = float(drawdown_pct.min()) if n_full else 0.0
+
+    equity_final = cash + float(pnl.sum())
+    return_total_pct = (equity_final - cash) / cash * 100 if cash else 0.0
+
+    first_close = float(close_full[0]) if n_full else 0.0
+    last_close = float(close_full[-1]) if n_full else 0.0
+    buy_hold_pct = ((last_close - first_close) / first_close * 100) if first_close else 0.0
+
+    entry_label_arr = np.where(leg_arr == "ADD", "add", "") if n_trades else np.array([])
+
+    trades_df = pd.DataFrame({
+        "EntryTime": pd.to_datetime(entry_times),
+        "ExitTime": pd.to_datetime(exit_times),
+        "EntryPrice": entry_prices_arr,
+        "ExitPrice": exit_prices_arr,
+        "Size": signed_size,
+        "PnL": pnl,
+        "ReturnPct": return_frac,
+        "ExitReason": exit_reason_arr,
+        "Direction": direction_arr,
+        "Leg": leg_arr,
+        "EntryLabel": entry_label_arr,
+    })
+
+    return {
+        "Equity Final [$]": equity_final,
+        "Return [%]": return_total_pct,
+        "Max. Drawdown [%]": max_dd_pct,
+        "Buy & Hold Return [%]": buy_hold_pct,
+        "Sharpe Ratio": None,
+        "Sortino Ratio": None,
+        "_trades": trades_df,
+    }
+
+
+# ======================================================= close_near_low_reversal
+# מנוע מובנה, נבחר ב-app.py:run_or_switch לפי סימון "# strategy: close_near_low_reversal" (ראו
+# detect_builtin_strategy למעלה). long-only, בדיוק הלוגיקה של research/daily_reversal_stop_test.py
+# (ו-research/daily_reversal_study.py): נרות יומיים של RTH בלבד, אות בסגירת 16:00, יציאה בסגירה
+# הראשונה מעל המחיר, סטופ-אסון לפי ATR יומי, בדיקת הסטופ על כל נר-דקה בכל השעות.
+# df חייב להיות ה-1m המלא כולל שעות מורחבות (app.py טוען אותו במיוחד בשביל הענף הזה).
+CLOSE_NEAR_LOW_REVERSAL_CODE = """\
+# strategy: close_near_low_reversal
+# Daily bars from the RTH session (09:30 open - 16:00 close). Roll dates are skipped, and no trade
+#   is taken whose holding period crosses a roll date. One trade at a time.
+# SIGNAL: at the 16:00 ET close, (close - low) / (high - low) of the day's RTH range <= CLOSE_LOC_MAX
+#   -> buy at that 16:00 close (the 15:59 bar close). Marker: CNL.
+# EXIT: at the first 16:00 close ABOVE the entry price (UP_CLOSE), or at the 16:00 close of day
+#   MAX_HOLD_DAYS (MAX_DAYS).
+# DISASTER STOP (only when USE_STOP = True; default False = no stop at all): entry - STOP_ATR_K x ATR,
+#   ATR = mean of the last 14 daily RTH ranges (high - low), including the entry day. Checked on every
+#   1-minute bar at ALL hours (overnight included). If price opens below the stop, the fill is that
+#   bar's open. Marker: STOP. STOP_ATR_K is ignored when USE_STOP = False.
+# (Logic and numbers: research/daily_reversal_stop_test.py.)
+CLOSE_LOC_MAX = 0.2   # input
+MAX_HOLD_DAYS = 5     # input
+USE_STOP = False      # input
+STOP_ATR_K = 2.0      # input
+"""
+
+
+def _load_mnq_roll_dates() -> set:
+    rolls_path = Path(__file__).resolve().parent.parent / "data_cache" / "MNQ_rolls.json"
+    if not rolls_path.exists():
+        return set()
+    try:
+        rolls_data = json.loads(rolls_path.read_text(encoding="utf-8"))
+        return set(pd.to_datetime([r["date"] for r in rolls_data.get("rolls", [])]).date)
+    except (json.JSONDecodeError, OSError, KeyError):
+        return set()
+
+
+def run_close_near_low_reversal_backtest(df: pd.DataFrame, *, cash: float = 100_000.0,
+                                          size: float = 1.0,
+                                          multiplier: float = 1.0,
+                                          slippage_ticks: float = 0.0,
+                                          commission_per_contract: float = 0.0,
+                                          market_order: bool = True,
+                                          tick_size: float = MNQ_TICK_SIZE,
+                                          close_loc_max: float = 0.2,
+                                          max_hold_days: int = 5,
+                                          use_stop: bool = False,
+                                          stop_atr_k: float = 2.0) -> dict:
+    """df = the FULL 1-minute history including extended hours (needed for the all-hours stop check)."""
+    if df is None or len(df) < 100:
+        raise StrategyCompileError("אין מספיק נרות להרצה")
+    print(f"Backtest starting on {len(df)} bars from {df.index[0]} to {df.index[-1]}", flush=True)
+
+    idx1 = df.index
+    O1 = df["Open"].to_numpy(dtype=float)
+    H1 = df["High"].to_numpy(dtype=float)
+    L1 = df["Low"].to_numpy(dtype=float)
+    C1 = df["Close"].to_numpy(dtype=float)
+    n1 = len(df)
+
+    # ---- daily RTH bars: 390 one-minute bars 09:30-15:59, not a roll date
+    minute = idx1.hour.to_numpy() * 60 + idx1.minute.to_numpy()
+    rth_pos = np.flatnonzero((minute >= 570) & (minute < 960))
+    if len(rth_pos) == 0:
+        raise StrategyCompileError("אין נרות RTH בדאטה")
+    rth_dates = idx1[rth_pos].normalize().to_numpy()
+    uniq, first_i, counts = np.unique(rth_dates, return_index=True, return_counts=True)
+    first_pos = rth_pos[first_i]
+    last_pos = rth_pos[first_i + counts - 1]
+    roll_dates = _load_mnq_roll_dates()
+    roll_arr = np.array(sorted(pd.Timestamp(d).to_datetime64() for d in roll_dates)) if roll_dates else np.array([], dtype="datetime64[ns]")
+    valid = (counts == 390) & (minute[first_pos] == 570) & (minute[last_pos] == 959)
+    valid &= np.array([pd.Timestamp(d).date() not in roll_dates for d in uniq], dtype=bool)
+    sel = np.flatnonzero(valid)
+    n_days = len(sel)
+    if n_days < 20:
+        raise StrategyCompileError("אין מספיק ימי RTH מלאים")
+    dates = pd.DatetimeIndex(uniq[sel])
+    close_pos = last_pos[sel]
+    D_close = C1[close_pos]
+    D_high = np.maximum.reduceat(H1[rth_pos], first_i)[sel]
+    D_low = np.minimum.reduceat(L1[rth_pos], first_i)[sel]
+    rng = D_high - D_low
+    close_loc = np.where(rng > 0, (D_close - D_low) / np.where(rng > 0, rng, 1), np.nan)
+    gap_days = np.concatenate([[0], np.diff(dates.values).astype("timedelta64[D]").astype(int)])
+    atr14 = pd.Series(rng).rolling(14).mean().to_numpy(dtype=float)  # includes the entry day itself
+
+    use_stop = bool(use_stop) and float(stop_atr_k) > 0  # stop_atr_k is ignored unless USE_STOP is on
+    sig = close_loc <= float(close_loc_max)
+    if use_stop:
+        sig = sig & np.isfinite(atr14)  # a stop needs an ATR; days before 14 valid days exist can't trade
+    max_n = max(1, int(max_hold_days))
+    max_gap_days = 4  # a trade needs consecutive valid days at most 4 calendar days apart (no missing data)
+
+    entry_pos_l, exit_pos_l, entry_raw_l, exit_raw_l, reasons, worst_open_l = [], [], [], [], [], []
+    free_from = 0
+    for i in np.flatnonzero(sig):
+        if i < free_from:
+            continue
+        e = None
+        for k in range(1, max_n + 1):
+            j = i + k
+            if j >= n_days:
+                break
+            if D_close[j] > D_close[i] or k == max_n:
+                e = j
+                break
+        if e is None:
+            continue
+        if not (gap_days[i + 1:e + 1] <= max_gap_days).all():
+            continue
+        if roll_arr.size and ((roll_arr >= dates[i].to_datetime64()) & (roll_arr <= dates[e].to_datetime64())).any():
+            continue
+        entry = D_close[i]
+        a, b = close_pos[i] + 1, close_pos[e]
+        stopped = False
+        exit_pos, exit_raw = b, D_close[e]
+        reason = "UP_CLOSE" if D_close[e] > entry else "MAX_DAYS"
+        if use_stop:
+            stop = entry - float(stop_atr_k) * atr14[i]
+            hit = np.flatnonzero(L1[a:b + 1] <= stop)
+            if len(hit):
+                m = a + int(hit[0])
+                exit_raw = O1[m] if O1[m] <= stop else stop  # gap below the stop fills at the bar's open
+                exit_pos, stopped, reason = m, True, "STOP"
+        lo = L1[a:exit_pos + 1].min()
+        entry_pos_l.append(int(close_pos[i]))
+        exit_pos_l.append(int(exit_pos))
+        entry_raw_l.append(float(entry))
+        exit_raw_l.append(float(exit_raw))
+        reasons.append(reason)
+        worst_open_l.append(float(lo - entry))
+        free_from = int(np.searchsorted(close_pos, exit_pos, side="left")) if stopped else e
+
+    n_trades = len(entry_raw_l)
+    slippage_amount = (float(slippage_ticks) * float(tick_size)) if market_order else 0.0
+    entry_prices_arr = np.asarray(entry_raw_l, dtype=float)
+    exit_prices_arr = np.asarray(exit_raw_l, dtype=float)
+    entry_idx_arr = np.asarray(entry_pos_l, dtype=np.int64)
+    exit_idx_arr = np.asarray(exit_pos_l, dtype=np.int64)
+
+    entry_fill_arr = entry_prices_arr + slippage_amount
+    exit_fill_arr = exit_prices_arr - slippage_amount
+    pnl = (exit_fill_arr - entry_fill_arr) * size * multiplier
+    commission_total = float(commission_per_contract) * size * 2.0
+    pnl = pnl - commission_total
+    return_frac = np.divide(exit_fill_arr - entry_fill_arr, entry_fill_arr,
+                            out=np.zeros(n_trades), where=entry_fill_arr != 0)
+
+    position_delta = np.zeros(n1)
+    np.add.at(position_delta, entry_idx_arr, 1.0)
+    np.add.at(position_delta, exit_idx_arr, -1.0)
+    position_flag = np.cumsum(position_delta)
+
+    entry_price_series = pd.Series(np.nan, index=np.arange(n1))
+    entry_price_series.iloc[entry_idx_arr] = entry_fill_arr
+    entry_price_ffilled = entry_price_series.ffill().to_numpy()
+    unrealized = np.where(position_flag > 0, (C1 - entry_price_ffilled) * size * multiplier, 0.0)
+
+    realized_pnl_step = np.zeros(n1)
+    np.add.at(realized_pnl_step, exit_idx_arr, pnl)
+    realized_pnl_cum = np.cumsum(realized_pnl_step)
+
+    equity_curve = cash + realized_pnl_cum + unrealized
+    running_max = np.maximum.accumulate(equity_curve)
+    drawdown_pct = np.where(running_max > 0, (equity_curve - running_max) / running_max * 100, 0.0)
+    max_dd_pct = float(drawdown_pct.min()) if n1 else 0.0
+
+    equity_final = cash + float(pnl.sum())
+    return_total_pct = (equity_final - cash) / cash * 100 if cash else 0.0
+    first_close = float(C1[0]) if n1 else 0.0
+    last_close = float(C1[-1]) if n1 else 0.0
+    buy_hold_pct = ((last_close - first_close) / first_close * 100) if first_close else 0.0
+
+    trades_df = pd.DataFrame({
+        "EntryTime": pd.to_datetime(idx1[entry_idx_arr]),
+        "ExitTime": pd.to_datetime(idx1[exit_idx_arr]),
+        "EntryPrice": entry_fill_arr,
+        "ExitPrice": exit_fill_arr,
+        "Size": np.full(n_trades, size),  # always long
+        "PnL": pnl,
+        "ReturnPct": return_frac,
+        "ExitReason": np.array(reasons, dtype=object),
+        "EntryLabel": np.full(n_trades, "CNL", dtype=object),
+        "WorstOpen": np.asarray(worst_open_l, dtype=float),  # worst open loss in points (min 1-min low - entry)
+    })
+
+    return {
+        "Equity Final [$]": equity_final,
+        "Return [%]": return_total_pct,
+        "Max. Drawdown [%]": max_dd_pct,
+        "Buy & Hold Return [%]": buy_hold_pct,
+        "Sharpe Ratio": None,
+        "Sortino Ratio": None,
+        "_trades": trades_df,
+    }
+
+
+# ======================================================= portfolio_fhm_cnl
+# Portfolio of two EXISTING built-in strategies - this block does NOT contain any trading logic of its own: it calls
+# run_first_hour_momentum_backtest and run_close_near_low_reversal_backtest on the same 1-minute data and merges
+# their trades. Contracts are passed as each engine's own `size`, so they multiply that strategy's PnL AND costs per trade.
+def _prefixed_inputs_block(code: str, prefix: str) -> str:
+    return "".join(f"{prefix}{it['name']} = {it['value']!r}  # input\n" for it in parse_strategy_inputs(code))
+
+
+PORTFOLIO_FHM_CNL_CODE = (
+    "# strategy: portfolio_fhm_cnl\n"
+    "# Runs the EXISTING engines of 'First Hour Momentum (built-in)' and 'Close Near Low Reversal (built-in)' on\n"
+    "# the same 1-minute data and merges their trades into one result. Each strategy keeps its own one-trade-at-a-\n"
+    "# time rule; the two can be in a position at the same time (separate positions).\n"
+    "# *_CONTRACTS multiplies that strategy's PnL and costs per trade. The Account 'Contracts per trade' field is\n"
+    "# ignored here. Every FHM_* / CNL_* input has the same meaning and default as in the library strategy.\n"
+    "# Trades are labeled FHM / CNL in the trade list; chart markers: FHM long / FHM short / FHM add / CNL.\n"
+    "# section: First Hour Momentum (FHM_ inputs)\n"
+    "FHM_ENABLE = True  # input\n"
+    "FHM_CONTRACTS = 1  # input\n"
+    + _prefixed_inputs_block(FIRST_HOUR_MOMENTUM_CODE, "FHM_")
+    + "# section: Close Near Low Reversal (CNL_ inputs)\n"
+    "CNL_ENABLE = True  # input\n"
+    "CNL_CONTRACTS = 1  # input\n"
+    + _prefixed_inputs_block(CLOSE_NEAR_LOW_REVERSAL_CODE, "CNL_")
+)
+
+
+def _mtm_drawdown_pct(close: np.ndarray, idx: pd.DatetimeIndex, trades: pd.DataFrame, cash: float, multiplier: float) -> float:
+    """Bar-level mark-to-market max drawdown in % of the running equity peak (negative number) - the same formula the
+    single-strategy engines use for stats["Max. Drawdown [%]"]; open positions are marked at every 1-minute close."""
+    n = len(close)
+    if trades.empty:
+        return 0.0
+    a = idx.get_indexer(pd.DatetimeIndex(trades["EntryTime"]))
+    b = idx.get_indexer(pd.DatetimeIndex(trades["ExitTime"]))
+    realized = np.zeros(n)
+    np.add.at(realized, b, trades["PnL"].to_numpy(dtype=float))
+    unreal = np.zeros(n)
+    for ai, bi, ep, sz in zip(a, b, trades["EntryPrice"].to_numpy(dtype=float), trades["Size"].to_numpy(dtype=float)):
+        unreal[ai:bi] += (close[ai:bi] - ep) * sz * multiplier
+    equity = cash + np.cumsum(realized) + unreal
+    running_max = np.maximum.accumulate(equity)
+    dd = np.where(running_max > 0, (equity - running_max) / running_max * 100, 0.0)
+    return float(dd.min())
+
+
+def _breakdown_row(name: str, trades: pd.DataFrame, max_dd_pct: float, cash: float) -> dict:
+    pnl = trades["PnL"].to_numpy(dtype=float) if len(trades) else np.array([])
+    gp, gl = float(pnl[pnl > 0].sum()), float(-pnl[pnl <= 0].sum())
+    return dict(name=name, trades=int(len(pnl)), net=float(pnl.sum()), pf=(gp / gl) if gl > 0 else None,
+                win_rate=float((pnl > 0).mean() * 100) if len(pnl) else 0.0, max_dd=abs(max_dd_pct) / 100 * cash)
+
+
+def run_portfolio_fhm_cnl_backtest(df: pd.DataFrame, *, cash: float = 100_000.0,
+                                    size: float = 1.0,  # ignored - contracts are per strategy (FHM_CONTRACTS / CNL_CONTRACTS)
+                                    multiplier: float = 1.0,
+                                    slippage_ticks: float = 0.0,
+                                    commission_per_contract: float = 0.0,
+                                    market_order: bool = True,
+                                    tick_size: float = MNQ_TICK_SIZE,
+                                    fhm_enable: bool = True, fhm_contracts: int = 1,
+                                    fhm_enable_long: bool = True, fhm_enable_short: bool = True,
+                                    fhm_use_structural_stop: bool = True, fhm_stop_pct: float = 0.5,
+                                    fhm_enable_add_on: bool = True, fhm_add_stop_shared: bool = False,
+                                    fhm_add_stop_pct: float = 0.5, fhm_use_30m_trail: bool = True,
+                                    fhm_max_r_pct: float = 1.0, fhm_min_fh_pct: float = 0.125,
+                                    cnl_enable: bool = True, cnl_contracts: int = 1,
+                                    cnl_close_loc_max: float = 0.2, cnl_max_hold_days: int = 5,
+                                    cnl_use_stop: bool = False, cnl_stop_atr_k: float = 2.0) -> dict:
+    """df = the FULL 1-minute history including extended hours (both engines need it)."""
+    n_f, n_c = int(round(float(fhm_contracts))), int(round(float(cnl_contracts)))
+    run_f, run_c = bool(fhm_enable) and n_f >= 1, bool(cnl_enable) and n_c >= 1
+    if not (run_f or run_c):
+        raise StrategyCompileError("הפעל לפחות אסטרטגיה אחת (FHM_ENABLE / CNL_ENABLE) עם מספר חוזים חיובי")
+    cost_kw = dict(cash=cash, multiplier=multiplier, slippage_ticks=slippage_ticks,
+                   commission_per_contract=commission_per_contract, market_order=market_order)
+    parts, engine_stats = [], {}
+    if run_f:
+        st = run_first_hour_momentum_backtest(
+            df, **cost_kw, size=float(n_f), tick_size=tick_size,
+            enable_long=fhm_enable_long, enable_short=fhm_enable_short, use_structural_stop=fhm_use_structural_stop,
+            stop_pct=fhm_stop_pct, enable_add_on=fhm_enable_add_on, add_stop_shared=fhm_add_stop_shared,
+            add_stop_pct=fhm_add_stop_pct, use_30m_trail=fhm_use_30m_trail, max_r_pct=fhm_max_r_pct, min_fh_pct=fhm_min_fh_pct)
+        t = st["_trades"].copy()
+        t["Source"] = "FHM"
+        is_long = (t["Direction"] == "LONG").to_numpy()
+        base = np.where(is_long, "FHM long", "FHM short")
+        t["EntryLabel"] = np.where((t["Leg"] == "ADD").to_numpy(), "FHM add", base)
+        t["ExitReason"] = "FHM " + t["ExitReason"].astype(str)
+        parts.append(t)
+        engine_stats["FHM"] = st
+    if run_c:
+        st = run_close_near_low_reversal_backtest(
+            df, **cost_kw, size=float(n_c), tick_size=tick_size, close_loc_max=cnl_close_loc_max,
+            max_hold_days=int(cnl_max_hold_days), use_stop=cnl_use_stop, stop_atr_k=cnl_stop_atr_k)
+        t = st["_trades"].copy()
+        t["Source"] = "CNL"
+        t["EntryLabel"] = "CNL"
+        t["ExitReason"] = "CNL " + t["ExitReason"].astype(str)
+        parts.append(t)
+        engine_stats["CNL"] = st
+
+    trades = pd.concat(parts, ignore_index=True) if len(parts) > 1 else parts[0]
+    trades = trades.sort_values(["EntryTime", "ExitTime"], kind="stable").reset_index(drop=True)
+
+    close = df["Close"].to_numpy(dtype=float)
+    idx = df.index
+    if len(engine_stats) == 1:  # a single strategy enabled -> exactly that engine's own drawdown figure
+        (only,) = engine_stats.values()
+        combined_dd_pct = float(only["Max. Drawdown [%]"])
+    else:
+        combined_dd_pct = _mtm_drawdown_pct(close, idx, trades, cash, multiplier)
+    breakdown = []
+    for src, label in (("FHM", "First Hour Momentum (FHM)"), ("CNL", "Close Near Low Reversal (CNL)")):
+        if src in engine_stats:
+            sub = trades[trades["Source"] == src]
+            breakdown.append(_breakdown_row(label, sub, float(engine_stats[src]["Max. Drawdown [%]"]), cash))
+    breakdown.append(_breakdown_row("Combined", trades, combined_dd_pct, cash))
+
+    total_pnl = float(trades["PnL"].sum())
+    equity_final = cash + total_pnl
+    first_close, last_close = float(close[0]), float(close[-1])
+    return {
+        "Equity Final [$]": equity_final,
+        "Return [%]": (equity_final - cash) / cash * 100 if cash else 0.0,
+        "Max. Drawdown [%]": combined_dd_pct,
+        "Buy & Hold Return [%]": ((last_close - first_close) / first_close * 100) if first_close else 0.0,
+        "Sharpe Ratio": None,
+        "Sortino Ratio": None,
+        "_trades": trades,
+        "_breakdown": breakdown,
+    }
+
+
+
+# ======================================================= bb_rsi_reversal
+# תצוגה בלבד (בדיקת הכניסות על הגרף) - LONG ONLY, נרות 1 דקה. הסיגנל מגיע מ-dashboard/bbr.py (אותו מודול של סימוני האינדיקטור "BB RSI
+# Reversal" בגרף). המסלולים הישנים (EXIT_MODE 1/2/3, חלון 60/TIME_EXIT_MIN דקות) הם בדיוק research/bbr_exit_test.py (דרך
+# research/bbr_study_lib.py), מועתקים כמו שהם - ראו research/bbr_strategy_parity_test.py. EXIT_MODE 4 (ברירת-מחדל חדשה) הוא מסלול
+# פתוח-ללא-הגבלת-זמן: יציאה רק בסטופ/טארגט (או ROLL ביום רול). לא משנה/משתמש באף מנוע אחר.
+BB_RSI_REVERSAL_CODE = """\
+# strategy: bb_rsi_reversal
+# LONG ONLY, 1-minute bars. VIEWING tool for the entries - not a tuned/approved strategy (research/bbr_exit_test.py: 0 of 12
+# tested combinations passed the pre-set test). Signal = dashboard/bbr.py (the same code that draws the "BB RSI Reversal"
+# chart indicator's BBR markers):
+#   1. NEAR: the low of at least one of the last NEAR_LOOKBACK bars (reversal bar included; 2 = the reversal bar or the bar before)
+#      <= that bar's own lower 3-sigma Bollinger band (SMA21, population stdev) + NEAR_ATR x ATR(14).
+#   2. OVERSOLD: RSI(14, Wilder) < RSI_LEVEL on the reversal bar or any of the 3 bars before it
+#      (RSI_ON_BAR_ONLY = True -> on the reversal bar itself only).
+#   3. REVERSAL CANDLE: green bar whose body <= BODY_FRAC x the average body of the previous 3 bars, and >= 2 of those 3 bars red.
+#   4. USE_PRIOR_DROP (OFF by default): over the DROP_BARS bars before the reversal bar, price fell at least DROP_ATR x ATR
+#      (from the highest high to the lowest low at/after it).
+# ENTRY_MODE: 2 (default) = BUY STOP at the reversal bar's high + 1 tick, valid for the next ENTRY_VALID_BARS bars (fills at the
+#   bar's open if it gaps above; not triggered in time -> the signal is cancelled);  1 = at the close of the reversal bar.
+# ONE TRADE AT A TIME: while a trade is open every new signal (and any new pending buy stop) is ignored; if two pending buy
+#   stops overlap, the one that fills first opens the trade and the other is cancelled.
+# STOP_MODE: 1 (default) = reversal bar low - 1 tick;  2 = lowest low of the last 10 bars - 1 tick;  3 = that low - 0.5 x ATR.
+#   Active for the whole trade; checked on every 1-minute bar at all hours; a gap through the stop fills at that bar's open.
+# EXIT_MODE: 4 (default) = fixed target entry + TP_POINTS, NO time limit: the trade exits ONLY at the stop, the target, or -
+#   if it is still open on a contract roll date - at the close of the last bar before the roll (reason ROLL). It may stay open
+#   overnight and over weekends. MAX_HOLD_MIN = 0 means no limit (>0 = exit at the close of the last bar within that many
+#   minutes, reason TIME; applies to EXIT_MODE 4 only). Same bar stop and target -> the STOP wins. The target is checked from
+#   the bar after the entry bar.
+#   Older modes (kept): 1 = SMA21 target recomputed each bar (max hold 60 min); 2 = target entry + 2R (max hold 60 min);
+#   3 = time exit after TIME_EXIT_MIN minutes. They only trade signals whose forward window is complete and gap-free.
+# Exit reasons on the chart: STOP / TARGET / ROLL (and SMA21 / TIME for the older modes). Costs come from the Settings fields.
+# Roll dates are skipped for signals and entries. A trade still open at the very end of the data is not listed yet.
+NEAR_ATR = 0.5             # input
+NEAR_LOOKBACK = 2          # input
+BODY_FRAC = 0.75           # input
+RSI_LEVEL = 30             # input
+RSI_ON_BAR_ONLY = False    # input
+USE_PRIOR_DROP = False     # input
+DROP_BARS = 20             # input
+DROP_ATR = 4               # input
+ENTRY_MODE = 2             # input
+ENTRY_VALID_BARS = 3       # input
+STOP_MODE = 1              # input
+EXIT_MODE = 4              # input
+TP_POINTS = 30             # input
+MAX_HOLD_MIN = 0           # input
+TIME_EXIT_MIN = 30         # input
+"""
+
+
+def _bbr_resolve_entries(sig, entry_mode, valid_bars, o, h, c, tmin, n, tick):
+    """-> (sig kept, entry bar e, entry price). Mode 1: at the close of the reversal bar. Mode 2: buy stop at high+tick valid for
+    the next `valid_bars` bars (first bar whose high >= trigger fills at max(open, trigger)); the validity window must not hide
+    a data gap (its clock span <= valid_bars + 7 minutes; = 10 for the original 3 bars)."""
+    sig = np.asarray(sig, dtype=np.int64)
+    if entry_mode == 1:
+        return sig, sig.copy(), c[sig]
+    k = int(valid_bars)
+    sig = sig[sig + k < n]
+    trig = h[sig] + tick
+    near = (tmin[sig + k] - tmin[sig]) <= k + 7
+    sig, trig = sig[near], trig[near]
+    hit = np.column_stack([h[sig + j] >= trig for j in range(1, k + 1)]) if len(sig) else np.zeros((0, k), dtype=bool)
+    any_hit = hit.any(axis=1)
+    sig, trig, hit = sig[any_hit], trig[any_hit], hit[any_hit]
+    e = sig + hit.argmax(axis=1) + 1
+    return sig, e, np.maximum(o[e], trig)
+
+
+def _bbr_first_stop_or_target(low, high, start, limit, sl, tp):
+    """First bar in [start, limit) with low <= sl (stop) or high >= tp (target); a same-bar tie -> STOP. -> (idx, kind) or (None, None).
+    Chunked + growing window, like the other engines' searches (no O(n) slice per trade)."""
+    pos = int(start)
+    chunk = 1024
+    while pos < limit:
+        end = min(int(limit), pos + chunk)
+        s_hit = low[pos:end] <= sl
+        t_hit = high[pos:end] >= tp
+        hit = s_hit | t_hit
+        if hit.any():
+            j = int(np.argmax(hit))
+            return pos + j, ("stop" if s_hit[j] else "target")
+        pos = end
+        chunk = min(chunk * 4, 1 << 20)
+    return None, None
+
+
+def _bbr_open_ended_exits(e, entry, stop, tp_points, entry_b, o, h, l, c, tmin, roll_day, max_hold_min, n):
+    """EXIT_MODE 4: for each trade find the first stop/target bar with NO time limit (overnight/weekends allowed). Returns arrays
+    (resolved, exit_bar, exit_price, reason). A trade still open on a roll date closes at the close of the last bar before the roll
+    (ROLL); with max_hold_min > 0 it closes at the close of the last bar within that many minutes (TIME). Unresolved (end of data)
+    -> resolved False."""
+    m = len(e)
+    resolved = np.zeros(m, dtype=bool)
+    ex_bar = np.zeros(m, dtype=np.int64)
+    ex_px = np.zeros(m)
+    reason = np.empty(m, dtype=object)
+    roll_starts = np.flatnonzero(roll_day & ~np.r_[False, roll_day[:-1]])
+    for k in range(m):
+        ek = int(e[k])
+        en, st = float(entry[k]), float(stop[k])
+        tp = en + float(tp_points)
+        if entry_b and l[ek] <= st:                 # the fill bar itself traded down through the stop -> stopped in the fill bar
+            resolved[k], ex_bar[k], ex_px[k], reason[k] = True, ek, st, "STOP"
+            continue
+        pos = int(np.searchsorted(roll_starts, ek, side="right"))
+        r = int(roll_starts[pos]) if pos < len(roll_starts) else n          # first bar of the next roll date
+        t_lim = int(np.searchsorted(tmin, tmin[ek] + max_hold_min, side="right")) if max_hold_min > 0 else n
+        limit = min(r, t_lim, n)
+        idx, kind = _bbr_first_stop_or_target(l, h, ek + 1, limit, st, tp)
+        if kind == "stop":
+            resolved[k], ex_bar[k], ex_px[k], reason[k] = True, idx, min(st, o[idx]), "STOP"      # gap through the stop -> that bar's open
+        elif kind == "target":
+            resolved[k], ex_bar[k], ex_px[k], reason[k] = True, idx, tp, "TARGET"
+        elif r < n and r <= t_lim:
+            resolved[k], ex_bar[k], ex_px[k], reason[k] = True, r - 1, c[r - 1], "ROLL"
+        elif max_hold_min > 0 and t_lim < n:
+            resolved[k], ex_bar[k], ex_px[k], reason[k] = True, t_lim - 1, c[t_lim - 1], "TIME"
+    return resolved, ex_bar, ex_px, reason
+
+
+def _bbr_select_sequential(sig, e, ex_bar, priority="fill"):
+    """One trade at a time. A candidate is eligible only if its signal bar is AFTER the previous accepted trade's exit bar (a
+    signal/pending order created while a trade is open is ignored). priority='fill': candidates are taken in order of fill bar (the
+    pending order that fills first opens the trade, the other overlapping one is cancelled); 'signal': chronological by signal bar
+    (the older order wins - the rule research/bbr_exit_test.py used). Returns a boolean accept mask aligned to the inputs."""
+    order = np.lexsort((sig, e)) if priority == "fill" else np.lexsort((e, sig))
+    accept = np.zeros(len(sig), dtype=bool)
+    busy = -1
+    for k in order:
+        if sig[k] > busy:
+            accept[k] = True
+            busy = ex_bar[k]
+    return accept
+
+
+def _bbr_fmt_hold(minutes):
+    minutes = int(round(minutes))
+    d, rem = divmod(minutes, 1440)
+    hh, mm = divmod(rem, 60)
+    if d:
+        return f"{d}d {hh}h {mm}m"
+    return f"{hh}h {mm}m" if hh else f"{mm}m"
+
+
+
+
+def run_bb_rsi_reversal_backtest(df: pd.DataFrame, *, cash: float = 100_000.0,
+                                  size: float = 1.0,
+                                  multiplier: float = 1.0,
+                                  slippage_ticks: float = 0.0,
+                                  commission_per_contract: float = 0.0,
+                                  market_order: bool = True,
+                                  tick_size: float = MNQ_TICK_SIZE,
+                                  near_atr: float = 0.5,
+                                  near_lookback: int = 2,
+                                  body_frac: float = 0.75,
+                                  rsi_level: float = 30.0,
+                                  rsi_on_bar_only: bool = False,
+                                  use_prior_drop: bool = False,
+                                  drop_bars: int = 20,
+                                  drop_atr: float = 4.0,
+                                  entry_mode: int = 2,
+                                  entry_valid_bars: int = 3,
+                                  stop_mode: int = 1,
+                                  exit_mode: int = 4,
+                                  tp_points: float = 30.0,
+                                  max_hold_min: int = 0,
+                                  time_exit_min: int = 30) -> dict:
+    """df = the FULL 1-minute history (the signal is defined on 1-minute bars; indicators run over the whole sequence like
+    TradingView). Long only, one trade at a time."""
+    if df is None or len(df) < bbr.WARMUP_BARS + 100:
+        raise StrategyCompileError("אין מספיק נרות להרצה")
+    print(f"Backtest starting on {len(df)} bars from {df.index[0]} to {df.index[-1]}", flush=True)
+
+    idx = df.index
+    o = df["Open"].to_numpy(dtype=float)
+    h = df["High"].to_numpy(dtype=float)
+    l = df["Low"].to_numpy(dtype=float)
+    c = df["Close"].to_numpy(dtype=float)
+    n = len(c)
+    tmin = idx.to_numpy().astype("datetime64[m]").astype("int64")
+    tick = float(tick_size)
+
+    entry_mode = 2 if int(entry_mode) == 2 else 1
+    entry_valid_bars = max(1, min(20, int(entry_valid_bars)))
+    stop_mode = int(stop_mode) if int(stop_mode) in (1, 2, 3) else 1
+    exit_mode = int(exit_mode) if int(exit_mode) in (1, 2, 3, 4) else 4
+    max_hold_min = max(0, int(max_hold_min))
+    horizon = int(max(1, min(240, int(time_exit_min)))) if exit_mode == 3 else 60
+    drop_b = max(2, min(20, int(drop_bars))) if bool(use_prior_drop) else 0
+
+    ind = bbr.compute_indicators(df)
+    masks = bbr.signal_masks(df, ind, near_atr=float(near_atr), body_frac=float(body_frac),
+                             rsi_level=float(rsi_level),
+                             rsi_window=0 if bool(rsi_on_bar_only) else bbr.DEFAULT_RSI_WINDOW,
+                             drop_bars=drop_b, drop_atr=float(drop_atr),
+                             near_lookback=max(1, min(21, int(near_lookback))))
+    sma = ind["sma"].to_numpy()
+    lower = ind["lower"].to_numpy()
+    atr = ind["atr"].to_numpy()
+    rsi = ind["rsi"].to_numpy()
+    sma_prev = np.r_[np.nan, sma[:-1]]       # causal: the SMA level known at each bar's open
+
+    # ---- data validity (same rules as research/bbr_study_lib.py)
+    roll_dates = _load_mnq_roll_dates()
+    if roll_dates:
+        roll_ts = pd.to_datetime(sorted(roll_dates))
+        sess_lbl = (idx - pd.Timedelta(hours=18)).normalize()
+        roll_day = np.asarray(sess_lbl.isin(roll_ts) | idx.normalize().isin(roll_ts))
+    else:
+        roll_day = np.zeros(n, dtype=bool)
+    gap10 = np.zeros(n, dtype=bool)
+    gap10[1:] = np.diff(tmin) > 10
+    cg = np.cumsum(gap10)
+    lookback_ok = np.zeros(n, dtype=bool)
+    lookback_ok[20:] = (tmin[20:] - tmin[:-20]) <= 30
+    fin = np.isfinite(sma) & np.isfinite(lower) & np.isfinite(atr) & np.isfinite(rsi)
+    base_valid = lookback_ok & (np.arange(n) >= bbr.WARMUP_BARS) & ~roll_day & fin
+    sig = np.flatnonzero(masks["signal"] & base_valid).astype(np.int64)
+
+    # ---- entry + stop
+    sig, e, entry = _bbr_resolve_entries(sig, entry_mode, entry_valid_bars, o, h, c, tmin, n, tick)
+    low10 = pd.Series(l).rolling(10).min().to_numpy()
+    if stop_mode == 1:
+        stop = l[sig] - tick                                   # reversal bar low - 1 tick
+    elif stop_mode == 2:
+        stop = low10[sig] - tick
+    else:
+        stop = low10[sig] - 0.5 * atr[sig]
+
+    entry_b = entry_mode == 2
+    if exit_mode == 4:
+        # ---- open-ended: no time limit; the entry bar must not be on a roll date; stop below entry
+        keep = (entry - stop > 0) & ~roll_day[e]
+        sig, e, entry, stop = sig[keep], e[keep], entry[keep], stop[keep]
+        resolved, ex_bar, ex_px, ex_reason = _bbr_open_ended_exits(
+            e, entry, stop, float(tp_points), entry_b, o, h, l, c, tmin, roll_day, max_hold_min, n)
+        sig, e, entry, stop = sig[resolved], e[resolved], entry[resolved], stop[resolved]
+        ex_bar, ex_px, ex_reason = ex_bar[resolved], ex_px[resolved], ex_reason[resolved]
+    else:
+        # ---- legacy fixed-window modes (identical to research/bbr_study_lib.simulate_trades): window must be gap-free, stop below entry
+        hi = np.searchsorted(tmin, tmin[e] + horizon, side="right") - 1
+        hic = np.minimum(hi, n - 1)
+        ok = (hi > e) & (tmin[hic] >= tmin[e] + horizon - 10) & ((cg[hic] - cg[e]) == 0)
+        keep = ok & (entry - stop > 0)
+        if exit_mode == 1:
+            keep &= sma[e] > entry                              # entry already at/above the SMA -> no target -> no trade
+        sig, e, entry, stop, hi = sig[keep], e[keep], entry[keep], stop[keep], hi[keep]
+
+        BIG = 10 ** 6
+        ar = np.arange(horizon)[None, :]
+        ex_bar_l, ex_px_l, ex_reason_l = [], [], []
+        for s0 in range(0, len(e), 15000):
+            sl = slice(s0, s0 + 15000)
+            ee, en, st, hh = e[sl], entry[sl], stop[sl], hi[sl]
+            R = en - st
+            cols = ee[:, None] + 1 + ar
+            valid = cols <= hh[:, None]
+            cc = np.minimum(cols, n - 1)
+            Hm = np.where(valid, h[cc], np.nan)
+            Lm = np.where(valid, l[cc], np.nan)
+            Om = np.where(valid, o[cc], np.nan)
+            sm = (Lm <= st[:, None]) & valid
+            k_stop = np.where(sm.any(axis=1), sm.argmax(axis=1), BIG)
+            fill_bar_stop = (l[ee] <= st) if entry_b else np.zeros(len(ee), dtype=bool)
+
+            def _first(mask):
+                return np.where(mask.any(axis=1), mask.argmax(axis=1), BIG + 1)
+
+            if exit_mode == 1:
+                Tm = np.where(valid, sma_prev[cc], np.nan)
+                k_t = _first((Hm >= Tm) & valid)
+            elif exit_mode == 2:
+                tgt = en + 2 * R
+                k_t = _first((Hm >= tgt[:, None]) & valid)
+            else:
+                k_t = np.full(len(ee), BIG + 1)
+            stop_first = (k_stop < BIG) & (k_stop <= k_t)
+            tgt_first = (k_t < k_stop) & (k_t <= BIG)
+            kk_s = np.minimum(k_stop, horizon - 1)
+            stop_fill = np.minimum(st, Om[np.arange(len(ee)), kk_s])
+            stop_fill = np.where(np.isnan(stop_fill), st, stop_fill)
+            kk_t = np.minimum(k_t, horizon - 1)
+            if exit_mode == 1:
+                tprice = Tm[np.arange(len(ee)), kk_t]
+            elif exit_mode == 2:
+                tprice = tgt
+            else:
+                tprice = np.zeros(len(ee))
+            exit_bar = np.where(fill_bar_stop, ee, np.where(stop_first, ee + 1 + kk_s,
+                                                              np.where(tgt_first, ee + 1 + kk_t, hh)))
+            exit_px = np.where(fill_bar_stop, st, np.where(stop_first, stop_fill,
+                                                            np.where(tgt_first, tprice, c[np.minimum(hh, n - 1)])))
+            tgt_name = "SMA21" if exit_mode == 1 else "TARGET"
+            reason = np.where(fill_bar_stop | stop_first, "STOP", np.where(tgt_first, tgt_name, "TIME"))
+            ex_bar_l.append(exit_bar)
+            ex_px_l.append(exit_px)
+            ex_reason_l.append(reason)
+        if len(e):
+            ex_bar = np.concatenate(ex_bar_l).astype(np.int64)
+            ex_px = np.concatenate(ex_px_l).astype(float)
+            ex_reason = np.concatenate(ex_reason_l).astype(object)
+        else:
+            ex_bar, ex_px, ex_reason = np.zeros(0, np.int64), np.zeros(0), np.zeros(0, dtype=object)
+
+    # ---- one trade at a time
+    # EXIT_MODE 4 (the new rules): real-time ordering - when two pending buy stops overlap, the one that FILLS first opens the trade.
+    # EXIT_MODE 1/2/3 (legacy): the exact research ordering (research/bbr_exit_test.py - the OLDER signal wins), so the old settings
+    # keep reproducing the research trade for trade. Entry mode 1 (fill == signal bar) is identical under both.
+    accept = _bbr_select_sequential(sig, e, ex_bar, "fill" if exit_mode == 4 else "signal")
+    order = np.lexsort((sig, e))
+    order = order[accept[order]]                       # chronological by entry bar
+    sig, e, entry, stop = sig[order], e[order], entry[order], stop[order]
+    ex_bar, ex_px, ex_reason = ex_bar[order], ex_px[order], ex_reason[order]
+
+    n_trades = len(sig)
+    slippage_amount = (float(slippage_ticks) * tick) if market_order else 0.0
+    entry_fill_arr = entry + slippage_amount
+    exit_fill_arr = ex_px - slippage_amount
+    pnl = (exit_fill_arr - entry_fill_arr) * size * multiplier
+    pnl = pnl - float(commission_per_contract) * size * 2.0
+    return_frac = np.divide(exit_fill_arr - entry_fill_arr, entry_fill_arr,
+                            out=np.zeros(n_trades), where=entry_fill_arr != 0)
+
+    entry_idx_arr = e.astype(np.int64)
+    exit_idx_arr = ex_bar.astype(np.int64)
+    position_delta = np.zeros(n)
+    np.add.at(position_delta, entry_idx_arr, 1.0)
+    np.add.at(position_delta, exit_idx_arr, -1.0)
+    position_flag = np.cumsum(position_delta)
+    entry_price_series = pd.Series(np.nan, index=np.arange(n))
+    if n_trades:
+        entry_price_series.iloc[entry_idx_arr] = entry_fill_arr
+    entry_price_ffilled = entry_price_series.ffill().to_numpy()
+    unrealized = np.where(position_flag > 0, (c - entry_price_ffilled) * size * multiplier, 0.0)
+    realized_pnl_step = np.zeros(n)
+    np.add.at(realized_pnl_step, exit_idx_arr, pnl)
+    realized_pnl_cum = np.cumsum(realized_pnl_step)
+
+    equity_curve = cash + realized_pnl_cum + unrealized
+    running_max = np.maximum.accumulate(equity_curve)
+    drawdown_pct = np.where(running_max > 0, (equity_curve - running_max) / running_max * 100, 0.0)
+    max_dd_pct = float(drawdown_pct.min()) if n else 0.0
+    equity_final = cash + float(pnl.sum())
+    return_total_pct = (equity_final - cash) / cash * 100 if cash else 0.0
+    first_close = float(c[0]) if n else 0.0
+    last_close = float(c[-1]) if n else 0.0
+    buy_hold_pct = ((last_close - first_close) / first_close * 100) if first_close else 0.0
+
+    # ---- per-trade details (reversal bar, RSI, band, distance from the band in ATR, stop distance, holding time)
+    rev_idx = sig
+    rev_time = pd.DatetimeIndex(idx[rev_idx]) if n_trades else pd.DatetimeIndex([])
+    rev_il = to_display_naive(rev_time) if n_trades else rev_time
+    rsi_rev = rsi[rev_idx] if n_trades else np.zeros(0)
+    band_rev = lower[rev_idx] if n_trades else np.zeros(0)
+    # distance of the NEAR bar from its own band, in that bar's ATR (negative = below the band): the bar within the last
+    # NEAR_LOOKBACK bars (reversal bar included) with the smallest distance = the one that satisfied "near" (it is <= NEAR_ATR).
+    # NEAR_LOOKBACK = 2 -> exactly the old fmin(reversal bar, previous bar) (same values, same text); above 2 the bar offset is shown.
+    nl = max(1, min(21, int(near_lookback)))
+    if n_trades:
+        offs = np.arange(nl)
+        bars_k = np.maximum(rev_idx[:, None] - offs[None, :], 0)
+        with np.errstate(invalid="ignore", divide="ignore"):
+            d_mat = (l[bars_k] - lower[bars_k]) / atr[bars_k]
+        dist_atr = np.fmin.reduce(d_mat, axis=1)
+        near_off = np.where(np.isnan(d_mat), np.inf, d_mat).argmin(axis=1)
+    else:
+        dist_atr, near_off = np.zeros(0), np.zeros(0, dtype=int)
+    stop_dist = entry - stop                                              # points, from the entry price
+    hold_min = (tmin[exit_idx_arr] - tmin[entry_idx_arr]).astype(float) if n_trades else np.zeros(0)
+    details = np.array([
+        f"Rev {rev_time[i]:%Y-%m-%d %H:%M} ET / {rev_il[i]:%H:%M} IL · RSI {rsi_rev[i]:.1f} · band {band_rev[i]:.2f} · "
+        f"{dist_atr[i]:+.2f} ATR{(' (bar -%d)' % near_off[i]) if (nl > 2 and near_off[i] > 0) else ''} · stop {stop_dist[i]:.2f} pts · held {_bbr_fmt_hold(hold_min[i])} · {ex_reason[i]}"
+        for i in range(n_trades)], dtype=object)
+
+    trades_df = pd.DataFrame({
+        "EntryTime": pd.to_datetime(idx[entry_idx_arr]),
+        "ExitTime": pd.to_datetime(idx[exit_idx_arr]),
+        "EntryPrice": entry_fill_arr,
+        "ExitPrice": exit_fill_arr,
+        "Size": np.full(n_trades, size),  # always long
+        "PnL": pnl,
+        "ReturnPct": return_frac,
+        "ExitReason": ex_reason,
+        "EntryLabel": np.full(n_trades, "BBR", dtype=object),
+        "RevBarTime": rev_time,
+        "RSI": rsi_rev,
+        "BandValue": band_rev,
+        "DistBandATR": dist_atr,
+        "StopDistPts": stop_dist,
+        "HoldMin": hold_min,
+        "Details": details,
+    })
+    return {
+        "Equity Final [$]": equity_final,
+        "Return [%]": return_total_pct,
+        "Max. Drawdown [%]": max_dd_pct,
+        "Buy & Hold Return [%]": buy_hold_pct,
+        "Sharpe Ratio": None,
+        "Sortino Ratio": None,
+        "_trades": trades_df,
+    }

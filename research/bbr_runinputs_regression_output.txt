@@ -1,0 +1,15 @@
+snapshot 2019-2023 near_lookback=2 entry_mode=2 exit_mode=4: trades 4097/4097 | all columns identical: True | identical except DistBandATR/Details: True  -> OK
+snapshot 2019-2023 near_lookback=2 entry_mode=1 exit_mode=2: trades 5436/5436 | all columns identical: True | identical except DistBandATR/Details: True  -> OK
+snapshot 2019-2023 near_lookback=5 entry_mode=2 exit_mode=4: trades 6345/6345 | all columns identical: False | identical except DistBandATR/Details: True  -> OK
+     DistBandATR changed on 4125 of 6345 trades; new values <= NEAR_ATR(0.5) for all: True  (old: 63.9% satisfied)
+snapshot 2019-2023 near_lookback=5 entry_mode=1 exit_mode=2: trades 8288/8288 | all columns identical: False | identical except DistBandATR/Details: True  -> OK
+snapshot 2019-2023 near_lookback=10 entry_mode=2 exit_mode=4: trades 8248/8248 | all columns identical: False | identical except DistBandATR/Details: True  -> OK
+     DistBandATR changed on 6271 of 8248 trades; new values <= NEAR_ATR(0.5) for all: True  (old: 48.9% satisfied)
+snapshot 2019-2023 near_lookback=10 entry_mode=1 exit_mode=2: trades 10651/10651 | all columns identical: False | identical except DistBandATR/Details: True  -> OK
+
+ALL REGRESSION CHECKS OK: True
+live window near_lookback=2: trades 26/26, identical except Details cols: True, all identical: True
+live window near_lookback=5: trades 44/44, identical except Details cols: True, all identical: False
+
+OLD details: Rev 2026-12-06 20:06 ET / 03:06 IL · RSI 13.3 · band 26561.73 · +0.51 ATR · stop 26.25 pts · held 1m · TARGET
+NEW details: Rev 2026-12-06 20:06 ET / 03:06 IL · RSI 13.3 · band 26561.73 · +0.43 ATR (bar -4) · stop 26.25 pts · held 1m · TARGET

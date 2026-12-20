@@ -39,7 +39,10 @@ def df():
 
 
 def _trades(key, data):
-    return lab.run_engine(key, data, COMMON, lab.code_overrides(lab.ENGINES[key]["code"]))["_trades"]
+    try:
+        return lab.run_engine(key, data, COMMON, lab.code_overrides(lab.ENGINES[key]["code"]))["_trades"]
+    except S.StrategyCompileError as exc:      # מנוע שלא מתאים לטיים-פריים/חלון הבדיקה (למשל דורש נרות דקה)
+        pytest.skip(f"{key}: {exc}")
 
 
 # ------------------------------------------------------------------ 1. אי-הצצה

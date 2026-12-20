@@ -78,6 +78,12 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--
     font-family: var(--font); white-space: nowrap;
 }
 .indicator-add-btn:hover { filter: brightness(1.25); }
+.indicator-settings-btn {
+    background: transparent; border: 1px solid var(--border); color: var(--muted);
+    border-radius: 4px; width: 26px; height: 26px; cursor: pointer; padding: 0;
+    font-size: 13px; line-height: 1; display: flex; align-items: center; justify-content: center;
+}
+.indicator-settings-btn:hover { background: var(--border); color: var(--text); }
 .indicator-remove-btn {
     background: transparent; border: 1px solid var(--border); color: var(--down);
     border-radius: 4px; width: 26px; height: 26px; cursor: pointer; padding: 0;
@@ -97,6 +103,17 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--
 .rsi-label-title { color: var(--muted); margin-right: 6px; }
 .rsi-label-main { color: #7B68EE; font-weight: 600; margin-right: 6px; }
 .rsi-label-signal { color: #FFC107; font-weight: 600; }
+
+/* תווית status-line של VWAP, בדיוק מתחת לתווית ה-RSI - ראו assets/indicators.js:
+   DEFS.vwap/updateVwapStatusLabel. span-ים צבועים inline (לא class קבוע) כי
+   הצבעים עצמם ניתנים לעריכה בהגדרות האינדיקטור. */
+.vwap-status-label {
+    position: absolute; left: 8px; top: 8px; z-index: 4; pointer-events: none;
+    font-size: 11px; font-family: var(--font); white-space: nowrap;
+    text-shadow: 0 0 4px rgba(0,0,0,0.9), 0 0 4px rgba(0,0,0,0.9);
+}
+.vwap-status-label span { margin-right: 6px; font-weight: 600; }
+.vwap-label-title { color: var(--muted) !important; font-weight: 400 !important; }
 
 .num-input {
     background: var(--bg); border: 1px solid var(--border); color: var(--text);
@@ -676,8 +693,7 @@ table.tv-trades tr.tv-entry-row td { color: var(--tv-muted); border-bottom: 1px 
 .cmp-col .cmp-row:last-child { border-bottom: 0; }
 .cmp-col .pos { color: #26A69A; } .cmp-col .neg { color: #EF5350; }
 
-/* =====================================================================
-   DESIGN REFRESH (branch ariel/strategy-lab) — שכבת עיצוב אחידה מעל הבסיס.
+/* ==============================================================   DESIGN REFRESH (branch ariel/strategy-lab) — שכבת עיצוב אחידה מעל הבסיס.
    הגרף נשאר על רקע שחור (בקשת בעל הפרויקט); הכרום סביבו מקבל משטחים,
    טיפוגרפיה (Heebo) ורכיבים אחידים: שדות, כפתורים, כרטיסים, טבלאות, לשוניות.
    ===================================================================== */
@@ -1049,3 +1065,43 @@ tr.trade-row { cursor: pointer; } tr.trade-row:hover td { background: rgba(61,12
 .sens-table td { vertical-align: middle; } .sens-net { font-weight: 700; font-size: 13px; } .sens-sub { font-size: 10.5px; }
 .sens-verdict { border-radius: var(--radius-sm); padding: 10px 14px; margin: 8px 0 10px; font-weight: 600; border: 1px solid var(--line-strong); background: var(--surface-1); }
 .sens-verdict.pos { border-color: rgba(31,191,143,.5); color: var(--up); } .sens-verdict.neg { border-color: rgba(240,71,90,.5); color: var(--down); } .sens-verdict.neu { color: #E2B93B; border-color: rgba(226,185,59,.5); }
+=======
+/* ---------- דיאלוג הגדרות VWAP (vwap-settings-overlay) ----------
+   אותה מוסכמה בדיוק כמו goto-modal (overlay+class "open", goto-tab/-active,
+   goto-modal-footer) - רק רחב יותר ועם תוכן ייעודי. ראו assets/indicators.js:
+   openVwapSettingsModal/applyVwapSettingsFromForm. */
+.vwap-settings-modal { width: 420px; max-height: 80vh; overflow-y: auto; }
+.vwap-settings-pane { display: flex; flex-direction: column; gap: 10px; }
+.vwap-set-row, .vwap-style-row {
+    display: flex; align-items: center; gap: 8px; min-height: 26px;
+}
+.vwap-set-label, .vwap-style-label { font-size: 12.5px; color: var(--text); }
+.vwap-set-label { flex: 1 1 auto; }
+.vwap-style-label { flex: 0 0 56px; }
+.vwap-set-section-title {
+    font-size: 11px; font-weight: 700; color: var(--muted); text-transform: uppercase;
+    letter-spacing: 0.04em; margin-top: 6px; border-top: 1px solid var(--border); padding-top: 10px;
+}
+.vwap-set-dropdown { flex: 0 0 180px; font-size: 12.5px; }
+.vwap-set-number {
+    width: 64px; background: var(--bg); border: 1px solid var(--border); color: var(--text);
+    border-radius: 4px; padding: 5px 7px; font-size: 12.5px; font-family: var(--font);
+}
+.vwap-set-number:focus { outline: none; border-color: var(--blue); }
+.vwap-color-input {
+    width: 28px; height: 24px; padding: 1px; border: 1px solid var(--border);
+    border-radius: 4px; background: var(--bg); cursor: pointer;
+}
+.vwap-width-input { width: 44px; }
+.vwap-fill-check { margin-left: 8px; }
+.vwap-fill-check label { font-size: 11px; color: var(--muted); display: flex; align-items: center; gap: 3px; }
+.vwap-set-check label, .vwap-set-row .dash-checklist, .vwap-style-row .dash-checklist { display: flex; align-items: center; }
+
+
+/* ---------- run-inputs banner / dropped-inputs warning (additive) ---------- */
+.run-inputs-banner, .run-inputs-warning {
+    font-size: 12.5px; font-weight: 600; line-height: 1.4; border-radius: 4px;
+    padding: 7px 10px; margin: 0 0 8px 0; white-space: pre-wrap; direction: ltr; text-align: left;
+}
+.run-inputs-banner { background: rgba(255, 193, 7, 0.14); border: 1px solid #FFC107; color: #FFD54F; }
+.run-inputs-warning { background: rgba(239, 83, 80, 0.14); border: 1px solid #EF5350; color: #FF8A80; }

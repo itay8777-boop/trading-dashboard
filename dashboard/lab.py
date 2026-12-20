@@ -34,6 +34,17 @@ def _cast(caster, raw):
     return caster(raw)
 
 
+def _params_from_code(code: str) -> list:
+    """רשימת params לרשומת ENGINES ישירות מתוך שורות ה-"# input" של התבנית, כשהשם
+    של ה-kwarg במנוע הוא שם הקלט באותיות קטנות (המוסכמה במנועים של איתי)."""
+    out = []
+    for it in S.parse_strategy_inputs(code):
+        v = it["value"]
+        caster = _B if isinstance(v, bool) else (_I if isinstance(v, int) else _F)
+        out.append((it["name"], it["name"].lower(), caster, v))
+    return out
+
+
 ENGINES: dict[str, dict] = {
     "sma_cross": {
         "title": "חציית ממוצע נע (SMA)",
@@ -140,14 +151,6 @@ ENGINES: dict[str, dict] = {
                    ("BREAK_EVEN_PTS", "break_even_pts", _F, 10.0), ("USE_BREAK_EVEN", "use_break_even", _B, False)],
         "runner": S.run_hammer_swing_exit_backtest,
     },
-    "sma20_mean_reversion": {
-        "title": "חזרה ל-SMA20 (איתי)",
-        "desc": "מרחק מהממוצע הנע 20 גדול מסף: נכנסים נגד התנועה בפתיחה הבאה (לונג ושורט). "
-                "יציאה כשהמחיר חוזר לממוצע או בסטופ.",
-        "code": S.SMA20_MEAN_REVERSION_CODE,
-        "params": [("MIN_DISTANCE_PTS", "min_distance_pts", _F, 20.0), ("STOP_LOSS_PTS", "stop_loss_pts", _F, 15.0)],
-        "runner": S.run_sma20_mean_reversion_backtest,
-    },
     "down_streak_reversion": {
         "title": "רצף ירידות (איתי)",
         "desc": "אחרי בדיוק N נרות יורדים (סגירה מתחת ל-Low הקודם) נכנסים לונג בפתיחה הבאה. "
@@ -159,13 +162,39 @@ ENGINES: dict[str, dict] = {
                    ("VOLATILITY_THRESHOLD", "volatility_threshold", _F, 0.0004)],
         "runner": S.run_down_streak_reversion_backtest,
     },
-    "overnight_val_reversion": {
-        "title": "החזרת VAL לילי (איתי)",
-        "desc": "פרופיל נפח של הלילה (16:00 עד 09:30) נותן POC/VAH/VAL. בסשן היום, כשהמחיר חודר מתחת "
-                "ל-VAL וסוגר חזרה מעליו נכנסים לונג; סטופ ויעד קבועים, סגירה כפויה ב-16:00.",
-        "code": S.OVERNIGHT_VAL_REVERSION_CODE,
-        "params": [("STOP_LOSS_PTS", "stop_loss_pts", _F, 50.0), ("TAKE_PROFIT_PTS", "take_profit_pts", _F, 90.0)],
-        "runner": S.run_overnight_val_reversion_backtest,
+    "streak_small_body": {
+        "title": "רצף נרות קטנים (איתי)",
+        "desc": "אחרי רצף של N נרות עם גוף קטן נכנסים עם הפריצה; סטופ מעבר לרצף, סטופ נגרר אחרי רווח. "
+                "מנוע עצמאי של איתי, מילוי לפי הקוד שלו.",
+        "code": S.STREAK_SMALL_BODY_CODE, "params": _params_from_code(S.STREAK_SMALL_BODY_CODE),
+        "runner": S.run_streak_small_body_backtest,
+    },
+    "first_hour_momentum": {
+        "title": "מומנטום השעה הראשונה (איתי)",
+        "desc": "כיוון השעה הראשונה של הסשן קובע את העסקה, סטופ מבני, תוספת פוזיציה אופציונלית וסטופ נגרר של 30 דק'. "
+                "מנוע עצמאי של איתי.",
+        "code": S.FIRST_HOUR_MOMENTUM_CODE, "params": _params_from_code(S.FIRST_HOUR_MOMENTUM_CODE),
+        "runner": S.run_first_hour_momentum_backtest,
+    },
+    "close_near_low_reversal": {
+        "title": "סגירה ליד השפל, היפוך (איתי)",
+        "desc": "יום שנסגר קרוב לשפל שלו: קנייה למחרת עם החזקה של עד כמה ימים, סטופ ATR אופציונלי. "
+                "מנוע עצמאי של איתי.",
+        "code": S.CLOSE_NEAR_LOW_REVERSAL_CODE, "params": _params_from_code(S.CLOSE_NEAR_LOW_REVERSAL_CODE),
+        "runner": S.run_close_near_low_reversal_backtest,
+    },
+    "portfolio_fhm_cnl": {
+        "title": "תיק: שעה ראשונה + סגירה ליד השפל (איתי)",
+        "desc": "שני המנועים של איתי יחד על אותם נתונים, כל אחד עם מספר חוזים משלו, והעסקאות ממוזגות לתוצאה אחת.",
+        "code": S.PORTFOLIO_FHM_CNL_CODE, "params": _params_from_code(S.PORTFOLIO_FHM_CNL_CODE),
+        "runner": S.run_portfolio_fhm_cnl_backtest,
+    },
+    "bb_rsi_reversal": {
+        "title": "BB + RSI היפוך (איתי)",
+        "desc": "נר שנסגר קרוב לרצועת בולינגר התחתונה עם RSI נמוך, כניסה בפריצה בנרות הבאים, "
+                "כמה מצבי סטופ ויציאה. מנוע עצמאי של איתי עם אינדיקטור תואם על הגרף.",
+        "code": S.BB_RSI_REVERSAL_CODE, "params": _params_from_code(S.BB_RSI_REVERSAL_CODE),
+        "runner": S.run_bb_rsi_reversal_backtest,
     },
 }
 
@@ -467,6 +496,17 @@ LABELS: dict[str, tuple[str, str]] = {
     "STOP_ATR": ("Stop Below Low (ATR)", "סטופ מתחת לשפל הנגיעה"), "MAX_BARS": ("Time Exit (bars)", "יציאה אחרי נרות"),
     "MIN_RANGE_PCT": ("Min Range (% of price)", "טווח מינימלי באחוז מהמחיר, 0 = כבוי"), "MAX_RANGE_PCT": ("Max Range (% of price)", "טווח מקסימלי באחוז מהמחיר"),
     "ALLOW_LONG": ("Allow Long", "לאפשר לונג"),
+    "MIN_STREAK": ("Min Streak", "אורך רצף מינימלי"), "BODY_RATIO": ("Body Ratio", "יחס גוף לטווח"), "STOP_BUFFER_TICKS": ("Stop Buffer (ticks)", "מרווח סטופ בטיקים"),
+    "TRAIL_ACTIVATE": ("Trail Activate (pts)", "הפעלת סטופ נגרר אחרי"), "SKIP_FIRST_MINUTES": ("Skip First Minutes", "לדלג על הדקות הראשונות"), "USE_FIXED_STOP": ("Fixed Stop", "סטופ קבוע"),
+    "START_HOUR_ET": ("Start Hour (ET)", "שעת התחלה"), "END_HOUR_ET": ("End Hour (ET)", "שעת סיום"), "USE_FIXED_TP": ("Fixed Target", "יעד קבוע"), "USE_LOWEST_VOLUME": ("Lowest Volume Filter", "פילטר נפח נמוך"),
+    "ENABLE_LONG": ("Enable Long", "לונג פעיל"), "ENABLE_SHORT": ("Enable Short", "שורט פעיל"), "USE_STRUCTURAL_STOP": ("Structural Stop", "סטופ מבני"), "STOP_PCT": ("Stop (%)", "סטופ באחוזים"),
+    "ENABLE_ADD_ON": ("Add-on Entry", "תוספת פוזיציה"), "ADD_STOP_SHARED": ("Shared Add-on Stop", "סטופ משותף לתוספת"), "ADD_STOP_PCT": ("Add-on Stop (%)", "סטופ לתוספת באחוזים"),
+    "USE_30M_TRAIL": ("30m Trail", "סטופ נגרר 30 דק'"), "MAX_R_PCT": ("Max Risk (%)", "סיכון מקסימלי באחוזים"), "MIN_FH_PCT": ("Min First-Hour Move (%)", "תנועה מינימלית בשעה הראשונה"),
+    "CLOSE_LOC_MAX": ("Close Location Max", "מיקום הסגירה בטווח, מקסימום"), "MAX_HOLD_DAYS": ("Max Hold (days)", "החזקה מקסימלית בימים"), "USE_STOP": ("Use Stop", "להפעיל סטופ"), "STOP_ATR_K": ("Stop (ATR x)", "סטופ בכפולות ATR"),
+    "NEAR_ATR": ("Near Band (ATR)", "קרבה לרצועה ב-ATR"), "NEAR_LOOKBACK": ("Near Lookback", "נרות אחורה לקרבה"), "BODY_FRAC": ("Body Fraction", "חלק הגוף מהטווח"), "RSI_LEVEL": ("RSI Level", "רמת RSI"),
+    "RSI_ON_BAR_ONLY": ("RSI on Signal Bar Only", "RSI רק בנר האות"), "USE_PRIOR_DROP": ("Require Prior Drop", "לדרוש ירידה קודמת"), "DROP_BARS": ("Drop Bars", "נרות הירידה"), "DROP_ATR": ("Drop (ATR)", "עומק הירידה ב-ATR"),
+    "ENTRY_MODE": ("Entry Mode", "מצב כניסה"), "ENTRY_VALID_BARS": ("Entry Valid (bars)", "תוקף הכניסה בנרות"), "STOP_MODE": ("Stop Mode", "מצב סטופ"), "EXIT_MODE": ("Exit Mode", "מצב יציאה"),
+    "TP_POINTS": ("Target (pts)", "יעד בנקודות"), "MAX_HOLD_MIN": ("Max Hold (min)", "החזקה מקסימלית בדקות"), "TIME_EXIT_MIN": ("Time Exit (min)", "יציאת זמן בדקות"),
     "BE_R": ("Break-even at (R)", "סטופ לכניסה אחרי רווח של R, 0 = כבוי"), "TRAIL_R": ("Trailing Stop (R)", "סטופ נגרר במרחק R מהשיא, 0 = כבוי"),
     "MIN_RANGE_ATR": ("Min Range (daily ATR)", "טווח מינימלי כחלק מ-ATR יומי, 0 = לפי נקודות"), "MAX_RANGE_ATR": ("Max Range (daily ATR)", "טווח מקסימלי כחלק מ-ATR יומי"),
     "HTF_HOURS": ("Regime Timeframe (hours)", "טיים-פריים למבנה: 24 יומי, 4, 1"), "REGIME_MODE": ("Regime Mode", "1 = רק עם המגמה, 2 = חוסם נגד המגמה"),

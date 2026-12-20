@@ -1,0 +1,13 @@
+side,condition,period,n,pct_holds
+LOW,London set it + NY opens above midpoint,ALL,182,50.54945054945055
+LOW,"BASELINE (all days, low ever holds through 17:00)",ALL,971,41.1946446961895
+HIGH,London set it + NY opens below midpoint,ALL,221,41.17647058823529
+HIGH,"BASELINE (all days, high ever holds through 17:00)",ALL,971,34.39752832131823
+LOW,London set it + NY opens above midpoint,2019-2021,95,51.578947368421055
+LOW,"BASELINE (all days, low ever holds through 17:00)",2019-2021,486,44.8559670781893
+HIGH,London set it + NY opens below midpoint,2019-2021,92,44.565217391304344
+HIGH,"BASELINE (all days, high ever holds through 17:00)",2019-2021,486,33.95061728395062
+LOW,London set it + NY opens above midpoint,2022-2023,87,49.42528735632184
+LOW,"BASELINE (all days, low ever holds through 17:00)",2022-2023,485,37.52577319587629
+HIGH,London set it + NY opens below midpoint,2022-2023,129,38.759689922480625
+HIGH,"BASELINE (all days, high ever holds through 17:00)",2022-2023,485,34.845360824742265

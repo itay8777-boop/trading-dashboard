@@ -816,7 +816,28 @@ def performance_summary_html(stats, trades: pd.DataFrame, cash: float) -> str:
         <tr><td>Sortino ratio</td><td>{sortino}</td><td>—</td><td>—</td></tr>
     """
 
+    breakdown_html = ""
+    breakdown = stats.get("_breakdown") if hasattr(stats, "get") else None
+    if breakdown:  # portfolio runs only: per-strategy numbers inside the same run
+        brow = []
+        for b in breakdown:
+            pf = "—" if b.get("pf") is None else f"{b['pf']:.2f}"
+            brow.append(
+                f"<tr><td>{html.escape(str(b['name']))}</td><td>{int(b['trades']):,}</td>"
+                f'<td class="{_cls(b["net"])}">{_money(b["net"])}</td><td>{pf}</td>'
+                f"<td>{b['win_rate']:.2f}%</td>"
+                f'<td class="tv-neg">{_money(-b["max_dd"], signed=False)}</td></tr>')
+        breakdown_html = f"""
+    <div class="tv-table-wrap">
+    <table class="tv-table">
+        <thead><tr><th>Breakdown (same run)</th><th>Trades</th><th>Net P&amp;L</th><th>Profit factor</th><th>Win rate</th><th>Max drawdown</th></tr></thead>
+        <tbody>{''.join(brow)}</tbody>
+    </table>
+    </div>
+    """
+
     out = f"""
+    {breakdown_html}
     <div class="tv-table-wrap">
     <table class="tv-table">
         <thead><tr><th>Metric</th><th>All</th><th>Long</th><th>Short</th></tr></thead>
@@ -867,14 +888,25 @@ def trades_table_html(trades: pd.DataFrame, page: int = 0, page_size: int | None
     pnl_arr = ordered["PnL"].to_numpy()
     ret_arr = ordered["ReturnPct"].to_numpy()
     cum_arr = ordered["CumPnL"].to_numpy()
+    source_arr = ordered["Source"].to_numpy() if "Source" in ordered.columns else None
+    # "Details" - עמודה אופציונלית (רק אסטרטגיה שמספקת אותה, כרגע BB RSI Reversal): טקסט חופשי לעסקה, מוצג כעמודה נוספת.
+    # בלי העמודה הזו details_th/details_td ריקים והפלט זהה בייט-לבייט למה שהיה (ראו research/bbr_rules_unit_test.py/בדיקת הזהות).
+    details_arr = ordered["Details"].to_numpy() if "Details" in ordered.columns else None
+    details_th = "<th>Details</th>" if details_arr is not None else ""
 
     rows = []
     for i in range(len(ordered)):
         is_long = size_arr[i] > 0
         direction = "Long" if is_long else "Short"
+        if source_arr is not None and isinstance(source_arr[i], str) and source_arr[i]:
+            direction = f"{direction} · {html.escape(source_arr[i])}"   # portfolio runs: label each trade with its source
         dir_cls = "tv-long" if is_long else "tv-short"
         pnl, ret, cum = pnl_arr[i], ret_arr[i], cum_arr[i]
         size = abs(size_arr[i])
+        details_td = ""
+        if details_arr is not None:
+            details_td = (f'<td rowspan="2" style="white-space:nowrap;font-size:11px;opacity:.85">'
+                          f'{html.escape(str(details_arr[i]))}</td>')
 
         rows.append(
             f"""
@@ -887,7 +919,7 @@ def trades_table_html(trades: pd.DataFrame, page: int = 0, page_size: int | None
                 <td>{size:g}</td>
                 <td class="{_cls(pnl)}">{_money(pnl)}</td>
                 <td class="{_cls(ret)}">{_pct(ret * 100)}</td>
-                <td rowspan="2" class="{_cls(cum)}">{_money(cum)}</td>
+                <td rowspan="2" class="{_cls(cum)}">{_money(cum)}</td>{details_td}
             </tr>
             <tr class="tv-entry-row">
                 <td class="tv-sig">Entry</td>
@@ -906,7 +938,7 @@ def trades_table_html(trades: pd.DataFrame, page: int = 0, page_size: int | None
         <thead>
             <tr>
                 <th>Trade #</th><th>Type</th><th>Signal</th><th>Date / Time</th>
-                <th>Price</th><th>Qty</th><th>Net P&amp;L</th><th>Return</th><th>Cumulative P&amp;L</th>
+                <th>Price</th><th>Qty</th><th>Net P&amp;L</th><th>Return</th><th>Cumulative P&amp;L</th>{details_th}
             </tr>
         </thead>
         <tbody>{''.join(rows)}</tbody>

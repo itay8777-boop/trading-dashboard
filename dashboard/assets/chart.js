@@ -507,6 +507,36 @@
         }).catch(function () {});
     }
 
+    // תיקון-תקיעות-בקצה: subscribeVisibleTimeRangeChange (chart.timeScale) מפסיק
+    // לירות אירועים ברגע שה-pan הפנימי של Lightweight Charts נתקע/נצמד ליד הבר
+    // הראשון שכבר טעון - זה קורה בלי קשר לשיטת הקלט (גרירה בעכבר/טראקפד), כי
+    // שתיהן מניעות את אותו API פנימי. כש"שום אירוע לא יורה יותר", כל שרשרת
+    // הבקשה-חדש-דאטה (שתלויה לגמרי באירוע הזה) נדמה כאילו "נעצרה" - בדיוק התסמין
+    // שדווח ("מגיעים לקצה וזהו, לא משנה כמה ממשיכים לגלול"). הפתרון: poll קבוע
+    // (setInterval, אותה מוסכמה בדיוק כמו assets/indicators.js) שקורא את הטווח
+    // הנראה *בפועל* ישירות (לא מחכה לאירוע), ובודק את אותו תנאי-fetch בדיוק -
+    // כך שגם אם ה-pan עצמו "נדבק", ה-poll עדיין מזהה שאנחנו קרובים לקצה הטעון
+    // ומבקש את החלון הבא, בלי תלות בכך שה-view הנראה-בפועל ישתנה שוב.
+    var EDGE_POLL_MS = 400;
+
+    function lodNeedFetch(range) {
+        if (!range || range.from == null || range.to == null) return null;
+        var span = range.to - range.from;
+        if (span <= 0) return null;
+        var tier = idealTierFor(span);
+        var needFetch;
+        if (tier !== viewTier || viewWindow.from == null || viewWindow.to == null) {
+            needFetch = true;
+        } else {
+            // תואם ל-buffer בשרת (load_lod_window: פי 3 הטווח מכל צד) - שולפים
+            // הרבה לפני שמגיעים בפועל לקצה מה שכבר טעון, כדי שגלילה רציפה
+            // באותו כיוון תמשיך על דאטה שכבר קיים בלי לחכות לסבב נוסף כמעט אף פעם.
+            var margin = span * 1.5;
+            needFetch = (range.from - margin < viewWindow.from) || (range.to + margin > viewWindow.to);
+        }
+        return {needFetch: needFetch, tier: tier, span: span};
+    }
+
     // רץ (עם debounce) בכל שינוי זום/גלילה. חלון buffer סביב הטווח הנראה (לא רק
     // הטווח עצמו) כדי שגלילה קטנה בתוך ה-buffer לא תדרוש בקשה נוספת מיידית.
     function onVisibleTimeRangeChanged(range) {
@@ -516,8 +546,6 @@
         // על כל ההיסטוריה. אותה מוסכמת epoch בדיוק כמו center ב-requestLodWindow.
         window.__currentVisibleRange = {from: range.from, to: range.to};
         if (!chart || !currentSymbol || !currentTimeframe) return;
-        var span = range.to - range.from;
-        if (span <= 0) return;
 
         // סימוני-עסקאות: בניגוד ל-LOD (למטה), מתעדכנים בכל שינוי טווח נראה, לא
         // רק כשחוצים את גבולות מה שכבר טעון - "עסקאות 2019" ו"עסקאות 2023" הן
@@ -530,18 +558,8 @@
                 requestMarkersWindow(range.from, range.to);
             }, 150);
         }
-        var tier = idealTierFor(span);
-        var needFetch;
-        if (tier !== viewTier || viewWindow.from == null || viewWindow.to == null) {
-            needFetch = true;
-        } else {
-            // תואם ל-buffer בשרת (load_lod_window: פי 3 הטווח מכל צד) - שולפים
-            // הרבה לפני שמגיעים בפועל לקצה מה שכבר טעון, כדי שגלילה רציפה
-            // באותו כיוון תמשיך על דאטה שכבר קיים בלי לחכות לסבב נוסף כמעט אף פעם.
-            var margin = span * 1.5;
-            needFetch = (range.from - margin < viewWindow.from) || (range.to + margin > viewWindow.to);
-        }
-        if (!needFetch) return;
+        var info = lodNeedFetch(range);
+        if (!info || !info.needFetch) return;
         // ליד קצה אמיתי (הדאטה ההיסטורית נגמרת, או שאנחנו ב"עכשיו" ואין עתיד לשלוף) -
         // margin לא באמת ניתן לסיפוק לעולם, אז needFetch יוצא true בכל טיק לייב עד
         // אינסוף, גם עם shiftVisibleRangeOnNewBar כבוי (הבר האחרון עדיין מתקדם ב-60
@@ -550,12 +568,49 @@
         // כש"המנצחת" - זה בדיוק מה שגרם לגרף "לקפוץ בחזרה" לחלון האחרון גם אחרי
         // גלילה אמיתית אחורה. פותרים בלימת בקשות שמרכזן לא זז משמעותית מהבקשה
         // הקודמת (לא רק קרוב לחלון הטעון, אלא ממש לא התקדם) - זה תופס את שני הקצוות
-        // (עכשיו וגם תחילת ההיסטוריה) בלי לצטרך לדעת את "עכשיו" בפועל.
+        // (עכשיו וגם תחילת ההיסטוריה) בלי לצטרך לדעת את "עכשיו" בפועל. ה-poll
+        // למטה (checkEdgeOnPoll) הוא שמבטיח שגלילה שנתקעת ב-pan הפנימי עדיין
+        // תמשיך לבקש דאטה, למרות הבלימה הזו כאן.
         var center = Math.round((range.from + range.to) / 2);
-        if (lastRequestedCenter !== null && Math.abs(center - lastRequestedCenter) < span * 0.1) return;
+        if (lastRequestedCenter !== null && Math.abs(center - lastRequestedCenter) < info.span * 0.1) return;
         lastRequestedCenter = center;
-        requestLodWindow(tier, range.from, range.to, span);
+        edgePollNoProgressCount = 0;  // אירוע אמיתי - איפוס המונה, ראו checkEdgeOnPoll
+        requestLodWindow(info.tier, range.from, range.to, info.span);
     }
+
+    // קריאה ישירה ל-getVisibleRange (לא מחכה ל-subscribeVisibleTimeRangeChange)
+    // כל EDGE_POLL_MS - ראו ההערה הארוכה ב-lodNeedFetch/onVisibleTimeRangeChanged
+    // למעלה: ברגע שה-pan הפנימי של Lightweight Charts נתקע ליד קצה הדאטה הטעון,
+    // האירוע מפסיק לירות לגמרי, אז שום דבר שתלוי רק בו לא יכול לזהות שעדיין
+    // צריך לבקש עוד. ה-poll הזה לא תלוי באירוע בכלל - קורא את המצב בפועל, מפעיל
+    // את אותו תנאי-fetch, ומבקש בעצמו אם צריך (עוקף גם את lastRequestedCenter,
+    // שבכוונה בולם את הנתיב מבוסס-האירוע ליד קצה שלא מתקדם - כאן יש הגנה
+    // שקולה משלו: edgePollNoProgressCount, ראו למטה).
+    var edgePollNoProgressCount = 0;
+    var EDGE_POLL_MAX_NOPROGRESS = 8;  // ~EDGE_POLL_MAX_NOPROGRESS*EDGE_POLL_MS=3.2s לפני ויתור על קצה שבאמת לא מתקדם (למשל הגענו לתחילת ההיסטוריה)
+    var lastPollViewWindowFrom = null, lastPollViewWindowTo = null;
+
+    function checkEdgeOnPoll() {
+        if (!chart || !currentSymbol || !currentTimeframe) return;
+        if (lodLoadingCount > 0) return;  // כבר יש בקשה באוויר - לא מכפילים
+        var range = chart.timeScale().getVisibleRange();
+        var info = lodNeedFetch(range);
+        if (!info || !info.needFetch) { edgePollNoProgressCount = 0; return; }
+        if (lastPollViewWindowFrom === viewWindow.from && lastPollViewWindowTo === viewWindow.to) {
+            // viewWindow לא התקדם מאז ניסיון ה-poll הקודם כאן - כנראה קצה אמיתי
+            // (תחילת/סוף ההיסטוריה שבקאש), לא כשל זמני. בלי ה-cap הזה היינו
+            // מכים ב-/api/lod כל EDGE_POLL_MS לנצח גם שם.
+            edgePollNoProgressCount++;
+            if (edgePollNoProgressCount > EDGE_POLL_MAX_NOPROGRESS) return;
+        } else {
+            edgePollNoProgressCount = 0;
+        }
+        lastPollViewWindowFrom = viewWindow.from;
+        lastPollViewWindowTo = viewWindow.to;
+        window.__currentVisibleRange = {from: range.from, to: range.to};
+        requestLodWindow(info.tier, range.from, range.to, info.span);
+    }
+    setInterval(checkEdgeOnPoll, EDGE_POLL_MS);
 
     // ---------- "Go to date" (כפתור + מודל, פינה ימנית-תחתונה של הגרף) ----------
     // רק setVisibleRange - שינוי הטווח הנראה מפעיל בעצמו את onVisibleTimeRangeChanged
@@ -803,7 +858,17 @@
 
             if (!payload || !payload.candles) { finish(false); return ""; }
             if (payload.symbol !== currentSymbol) { finish(false); return ""; }   // כבר עברו לסימבול אחר
-            if (Number(payload.seq) !== lodRequestSeq) { finish(false); return ""; }  // תשובה מיושנת - Number() כי /api/lod (query string) עלול להחזיר seq כמחרוזת
+            // תשובה "מיושנת" (seq לא העדכני ביותר - Number() כי /api/lod מחזיר seq
+            // כמחרוזת בשאילתה) עדיין מתקבלת כש-tier זהה למוצג: המיזוג למטה הוא
+            // union לא-הרסני (ראו שם), אז גם תשובה שכבר "נדרסה" ע"י בקשה מאוחרת
+            // יותר שעוד לא חזרה עדיין מוסיפה דאטה אמיתי ולא מקלקלת כלום - תיקון
+            // לבעיית-מירוץ שבה גלילה-אחורה רציפה ומהירה (כל בקשה חדשה מעלה
+            // lodRequestSeq) גרמה לכל תשובה "להיפסל" כמיושנת עוד לפני שהספיקה
+            // להתמזג, כך שהגלילה אף פעם לא התקדמה. לרזולוציה שונה (tier!==viewTier,
+            // למטה) כן נשארים קפדניים על seq - שם ה-apply הוא *החלפה* מלאה, ותשובה
+            // מיושנת-שמחליפה הייתה יכולה לדרוס דאטה חדש יותר.
+            var isStale = Number(payload.seq) !== lodRequestSeq;
+            if (isStale && payload.tier !== viewTier) { finish(false); return ""; }
             if (!payload.candles.length) { finish(false); return ""; }             // אין דאטה בחלון הזה - משאירים מה שיש
             if (!chart || !candleSeries || !volumeSeries) { finish(false); return ""; }
 
