@@ -84,7 +84,7 @@ def reference_sim(df, sig_idx, is_long, sl, tp, max_exit, dedupe, size, slip_in,
         exit_i, exit_p = None, None
         pad = tick if mode == "worst" else 0.0
         xs = slip_out * (2 if mode == "worst" else 1)
-        for i in range(fi + 1, last + 1):
+        for i in range(fi, last + 1):          # כולל בר המילוי
             if long_:
                 hit_sl = l[i] <= sl_lvl; hit_tp = h[i] >= tp_lvl + pad
             else:
@@ -165,3 +165,57 @@ def test_trades_are_sane(df, key):
     pad = 20.0
     assert tr["EntryPrice"].between(lo - pad, hi + pad).all() and tr["ExitPrice"].between(lo - pad, hi + pad).all()
     assert np.isfinite(tr["PnL"]).all()
+
+
+# ------------------------------------------------------------------ 5. סטופ דינמי (ברייק-איבן / נגרר)
+def reference_trailing(df, sig_idx, is_long, sl, tp, max_exit, be_r, trail_r, slip_in, slip_out, mult, comm):
+    """מדמה עצמאי לסטופ דינמי: בכל נר קודם בודקים פגיעה בסטופ הנוכחי, אחר כך ביעד,
+    ואז מעלים את הסטופ לפי השיא (תקף מהנר הבא). ללא פערים (open תמיד בתוך הטווח בבדיקה הזו)."""
+    o, h, l, c = df["Open"].to_numpy(), df["High"].to_numpy(), df["Low"].to_numpy(), df["Close"].to_numpy(); n = len(o)
+    out = []; pos_until = -1
+    for k in np.argsort(sig_idx, kind="stable"):
+        si = int(sig_idx[k]); L = bool(is_long[k])
+        if si <= pos_until or si + 1 >= n: continue
+        fi = si + 1; entry = o[fi] + slip_in if L else o[fi] - slip_in
+        sl0, tp0 = float(sl[k]), float(tp[k])
+        if not ((sl0 < entry < tp0) if L else (tp0 < entry < sl0)): continue
+        risk = abs(entry - sl0); cur = sl0; best = entry; last = min(n - 1, int(max_exit[k])); exit_i = None
+        for i in range(fi, last + 1):
+            if L:
+                if l[i] <= cur: exit_i = i; base = min(cur, o[i]) if o[i] < cur else cur; price = base - slip_out; break
+                if h[i] >= tp0: exit_i = i; price = (max(tp0, o[i]) if o[i] > tp0 else tp0); break
+                best = max(best, h[i])
+                if be_r > 0 and best >= entry + be_r * risk: cur = max(cur, entry)
+                if trail_r > 0: cur = max(cur, best - trail_r * risk)
+            else:
+                if h[i] >= cur: exit_i = i; base = max(cur, o[i]) if o[i] > cur else cur; price = base + slip_out; break
+                if l[i] <= tp0: exit_i = i; price = (min(tp0, o[i]) if o[i] < tp0 else tp0); break
+                best = min(best, l[i])
+                if be_r > 0 and best <= entry - be_r * risk: cur = min(cur, entry)
+                if trail_r > 0: cur = min(cur, best + trail_r * risk)
+        if exit_i is None:
+            exit_i = max(fi, last); price = c[exit_i] - slip_out if L else c[exit_i] + slip_out
+        out.append((fi, exit_i, round(entry, 6), round(price, 6), round((price - entry) * (1 if L else -1) * mult - comm * 2, 6)))
+        pos_until = exit_i
+    return out
+
+
+@pytest.mark.parametrize("be_r,trail_r", [(1.0, 0.0), (0.0, 1.5), (1.0, 1.5)])
+def test_trailing_matches_reference(df, be_r, trail_r):
+    rng = np.random.default_rng(7); n = len(df)
+    sig = np.sort(rng.choice(np.arange(50, n - 50), size=400, replace=False)); is_long = rng.random(len(sig)) < 0.5
+    close = df["Close"].to_numpy(float); atr = (df["High"] - df["Low"]).rolling(14).mean().bfill().to_numpy()
+    base = close[np.minimum(sig + 1, n - 1)]; risk = np.maximum(atr[sig] * rng.uniform(1, 4, len(sig)), 2.0)
+    sl = np.where(is_long, base - risk, base + risk); tp = np.where(is_long, base + risk * 3, base - risk * 3)
+    max_exit = sig + rng.integers(20, 200, len(sig))
+    res = S._simulate_signed_signals(times=df.index.to_numpy(), open_=df["Open"].to_numpy(float), high=df["High"].to_numpy(float), low=df["Low"].to_numpy(float),
+                                     close=df["Close"].to_numpy(float), n=n, sig_idx=sig, sig_is_long=is_long, sl_levels=sl, tp_levels=tp, max_exit_idx=max_exit, dedupe_key=None,
+                                     size=1.0, slippage_amount=0.5, cash=100_000.0, multiplier=2.0, commission_per_contract=0.75, exit_slippage_amount=0.75, fill_mode="realistic",
+                                     tick_size=0.25, be_r=be_r, trail_r=trail_r)
+    tr = res["_trades"]; idx = {t: i for i, t in enumerate(df.index)}
+    eng = [(idx[e], idx[x], round(ep, 6), round(xp, 6), round(p, 6)) for e, x, ep, xp, p in zip(tr["EntryTime"], tr["ExitTime"], tr["EntryPrice"], tr["ExitPrice"], tr["PnL"])]
+    ref = reference_trailing(df, sig, is_long, sl, tp, max_exit, be_r, trail_r, 0.5, 0.75, 2.0, 0.75)
+    assert len(eng) == len(ref) and len(eng) > 50
+    for a, b in zip(eng, ref):
+        assert a[0] == b[0] and a[1] == b[1], f"אינדקסים: {a} vs {b}"
+        assert abs(a[3] - b[3]) < 1e-6 and abs(a[4] - b[4]) < 1e-4, f"מחיר/PnL: {a} vs {b}"
