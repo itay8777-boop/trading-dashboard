@@ -57,7 +57,7 @@ from .strategy import (
 )
 
 DEFAULT_SYMBOL = "MNQ"
-DEFAULT_TF = "5m"
+DEFAULT_TF = "1m"
 
 # מחמם את קאש ה-1m בזיכרון ברקע ברגע שהמודול נטען (לפני שהמשתמש בכלל פתח את
 # הדפדפן) - כדי שהגלילה הראשונה שלו כבר לא תשלם את עלות הקריאה החד-פעמית
@@ -707,9 +707,9 @@ def build_layout() -> html.Div:
                             ]),
                             html.Div(className="settings-field", children=[
                                 html.Span("עמלה לחוזה ($)", className="ctl-label"),
-                                dcc.Input(id="settings-commission-input", type="number", value=0.75,
+                                dcc.Input(id="settings-commission-input", type="number", value=1.0,
                                           min=0, step="any", className="num-input tiny", debounce=True),
-                                html.Span("לצד, כולל עמלות בורסה. MNQ ב-IB: בערך 0.75$", className="settings-hint"),
+                                html.Span("לצד, כולל עמלות בורסה. ברירת מחדל 1.00$ (שמרני; MNQ ב-IB בפועל כ-0.75$)", className="settings-hint"),
                             ]),
                             html.Div(className="settings-field", children=[
                                 html.Span("סליפג' ביציאה בסטופ (טיקים)", className="ctl-label"),
