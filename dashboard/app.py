@@ -393,8 +393,8 @@ def _catalog_children():
                 html.Button("טען והרץ", id={"type": "catalog-run", "key": key}, n_clicks=0, className="cat-btn primary"),
             ]),
         ])
-    ours = [card(k, e) for k, e in lab.ENGINES.items() if "(איתי)" not in e["title"]]
-    his = [card(k, e) for k, e in lab.ENGINES.items() if "(איתי)" in e["title"]]
+    ours = [card(k, e) for k, e in lab.ENGINES.items() if e.get("owner") != "itay"]
+    his = [card(k, e) for k, e in lab.ENGINES.items() if e.get("owner") == "itay"]
     saved = []
     with _STRATEGIES_LOCK:
         _versions = [x for x in _load_strategies() if x.get("name") not in _BUILTIN_STRATEGY_NAMES]
@@ -416,8 +416,8 @@ def _catalog_children():
     return [
         html.Div("לחיצה על \"טען\" פותחת את האסטרטגיה בלשונית בדיקה עם הפרמטרים שלה. \"טען והרץ\" גם מריץ על הטיים-פריים הנוכחי.", className="pane-sub cat-intro"),
         section("גרסאות שמורות", saved, "ערכים שנשמרו בשם, כולל טיים-פריים והגדרות"),
-        section("אסטרטגיות של אריאל", ours, "רצות דרך הסימולטור המשותף עם מילוי ריאלי"),
-        section("אסטרטגיות של איתי", his, "מילוי לפי הקוד של כל מנוע"),
+        section("אסטרטגיות", ours, "רצות דרך הסימולטור המשותף עם מילוי ריאלי"),
+        section("אסטרטגיות נוספות", his, "מילוי לפי הקוד של כל מנוע, עדיין לא דרך הסימולטור המשותף"),
     ]
 
 

@@ -176,7 +176,8 @@ ENGINES: dict[str, dict] = {
     },
     # ---- המנועים של איתי (מוזגו מ-main). עצמאיים: בלי מודל מילוי ריאלי.
     "hammer_breakout": {
-        "title": "פטיש + פריצה (איתי)",
+        "owner": "itay",
+        "title": "פטיש + פריצה",
         "desc": "נר פטיש או נר שורי חזק קובע טריגר (High + טיק). כניסה רק אם הנר הבא פורץ וסוגר מעליו. "
                 "יציאה בסטופ או כשהמרחק מ-SMA20 נסוג אחרי שיא. לונג בלבד.",
         "code": S.HAMMER_BREAKOUT_CODE,
@@ -186,7 +187,8 @@ ENGINES: dict[str, dict] = {
         "runner": S.run_hammer_breakout_backtest,
     },
     "hammer_swing_exit": {
-        "title": "פטיש + יציאת סווינג (איתי)",
+        "owner": "itay",
+        "title": "פטיש + יציאת סווינג",
         "desc": "אותה כניסה של פטיש+פריצה; יציאה כשה-Low שובר את ה-Low הקודם (סטופ נגרר מבני), "
                 "סטופ התחלתי קבוע ואופציית ברייק-איבן.",
         "code": S.HAMMER_SWING_EXIT_CODE,
@@ -195,7 +197,8 @@ ENGINES: dict[str, dict] = {
         "runner": S.run_hammer_swing_exit_backtest,
     },
     "down_streak_reversion": {
-        "title": "רצף ירידות (איתי)",
+        "owner": "itay",
+        "title": "רצף ירידות",
         "desc": "אחרי בדיוק N נרות יורדים (סגירה מתחת ל-Low הקודם) נכנסים לונג בפתיחה הבאה. "
                 "יציאה לפי זמן או בשבירת Low קודם, עם פילטר תנודתיות אופציונלי.",
         "code": S.DOWN_STREAK_REVERSION_CODE,
@@ -206,34 +209,39 @@ ENGINES: dict[str, dict] = {
         "runner": S.run_down_streak_reversion_backtest,
     },
     "streak_small_body": {
-        "title": "רצף נרות קטנים (איתי)",
+        "owner": "itay",
+        "title": "רצף נרות קטנים",
         "desc": "אחרי רצף של N נרות עם גוף קטן נכנסים עם הפריצה; סטופ מעבר לרצף, סטופ נגרר אחרי רווח. "
                 "מנוע עצמאי של איתי, מילוי לפי הקוד שלו.",
         "code": S.STREAK_SMALL_BODY_CODE, "params": _params_from_code(S.STREAK_SMALL_BODY_CODE),
         "runner": S.run_streak_small_body_backtest,
     },
     "first_hour_momentum": {
-        "title": "מומנטום השעה הראשונה (איתי)",
+        "owner": "itay",
+        "title": "מומנטום השעה הראשונה",
         "desc": "כיוון השעה הראשונה של הסשן קובע את העסקה, סטופ מבני, תוספת פוזיציה אופציונלית וסטופ נגרר של 30 דק'. "
                 "מנוע עצמאי של איתי.",
         "code": S.FIRST_HOUR_MOMENTUM_CODE, "params": _params_from_code(S.FIRST_HOUR_MOMENTUM_CODE),
         "runner": S.run_first_hour_momentum_backtest,
     },
     "close_near_low_reversal": {
-        "title": "סגירה ליד השפל, היפוך (איתי)",
+        "owner": "itay",
+        "title": "סגירה ליד השפל, היפוך",
         "desc": "יום שנסגר קרוב לשפל שלו: קנייה למחרת עם החזקה של עד כמה ימים, סטופ ATR אופציונלי. "
                 "מנוע עצמאי של איתי.",
         "code": S.CLOSE_NEAR_LOW_REVERSAL_CODE, "params": _params_from_code(S.CLOSE_NEAR_LOW_REVERSAL_CODE),
         "runner": S.run_close_near_low_reversal_backtest,
     },
     "portfolio_fhm_cnl": {
-        "title": "תיק: שעה ראשונה + סגירה ליד השפל (איתי)",
+        "owner": "itay",
+        "title": "תיק: שעה ראשונה + סגירה ליד השפל",
         "desc": "שני המנועים של איתי יחד על אותם נתונים, כל אחד עם מספר חוזים משלו, והעסקאות ממוזגות לתוצאה אחת.",
         "code": S.PORTFOLIO_FHM_CNL_CODE, "params": _params_from_code(S.PORTFOLIO_FHM_CNL_CODE),
         "runner": S.run_portfolio_fhm_cnl_backtest,
     },
     "bb_rsi_reversal": {
-        "title": "BB + RSI היפוך (איתי)",
+        "owner": "itay",
+        "title": "BB + RSI היפוך",
         "desc": "נר שנסגר קרוב לרצועת בולינגר התחתונה עם RSI נמוך, כניסה בפריצה בנרות הבאים, "
                 "כמה מצבי סטופ ויציאה. מנוע עצמאי של איתי עם אינדיקטור תואם על הגרף.",
         "code": S.BB_RSI_REVERSAL_CODE, "params": _params_from_code(S.BB_RSI_REVERSAL_CODE),
