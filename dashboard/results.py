@@ -463,7 +463,7 @@ def cost_sensitivity_view(res: dict, symbol: str, timeframe: str, range_label: s
                                   html.Div(f"PF {num(r['pf']) if np.isfinite(r['pf']) else '∞'} · {r['trades']} עסקאות", className="muted sens-sub")]))
         body.append(html.Tr(cells))
     base = res.get("base_net")
-    real = by.get((2, 0.75)); harsh = by.get((4, 1.5))
+    real = by.get((2, 1.0)); harsh = by.get((4, 1.5))
     verdict = ""
     if base is not None and real and harsh:
         if harsh["net"] > 0 and real["net"] > 0:
@@ -471,7 +471,7 @@ def cost_sensitivity_view(res: dict, symbol: str, timeframe: str, range_label: s
         elif real["net"] > 0:
             verdict = "גבולי: רווחי בעלויות ריאליות אבל נשבר בתרחיש הקשה. היתרון דק."; vc = "neu"
         else:
-            verdict = "לא שורד עלויות: מפסיד כבר בעלויות ריאליות (2 טיקים, 0.75$). הרווח בבדיקה בלי עלויות אינו אמיתי."; vc = "neg"
+            verdict = "לא שורד עלויות: מפסיד כבר בעלויות ריאליות (2 טיקים, 1.00$). הרווח בבדיקה בלי עלויות אינו אמיתי."; vc = "neg"
     else:
         vc = "neu"
     return html.Div([

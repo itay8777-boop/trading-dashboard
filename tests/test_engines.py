@@ -222,3 +222,51 @@ def test_trailing_matches_reference(df, be_r, trail_r):
     for a, b in zip(eng, ref):
         assert a[0] == b[0] and a[1] == b[1], f"אינדקסים: {a} vs {b}"
         assert abs(a[3] - b[3]) < 1e-6 and abs(a[4] - b[4]) < 1e-4, f"מחיר/PnL: {a} vs {b}"
+
+
+# ------------------------------------------------------------------ 6. אפשרויות ביצוע משותפות (exec_opts)
+def _random_signals(df, seed=11, n_sig=500):
+    rng = np.random.default_rng(seed); n = len(df)
+    sig = np.sort(rng.choice(np.arange(50, n - 50), size=n_sig, replace=False)); is_long = rng.random(len(sig)) < 0.5
+    close = df["Close"].to_numpy(float); atr = (df["High"] - df["Low"]).rolling(14).mean().bfill().to_numpy()
+    base = close[np.minimum(sig + 1, n - 1)]; risk = np.maximum(atr[sig] * 2, 2.0)
+    sl = np.where(is_long, base - risk, base + risk); tp = np.where(is_long, base + risk * 3, base - risk * 3)
+    return sig, is_long, sl, tp
+
+
+def _sim(df, sig, is_long, sl, tp, exec_opts, max_exit=None):
+    return S._simulate_signed_signals(times=df.index.to_numpy(), open_=df["Open"].to_numpy(float), high=df["High"].to_numpy(float),
+                                      low=df["Low"].to_numpy(float), close=df["Close"].to_numpy(float), n=len(df), sig_idx=sig, sig_is_long=is_long,
+                                      sl_levels=sl, tp_levels=tp, max_exit_idx=max_exit, dedupe_key=None, size=1.0, slippage_amount=0.5, cash=100_000.0,
+                                      multiplier=2.0, commission_per_contract=0.75, exit_slippage_amount=0.75, fill_mode="realistic", tick_size=0.25,
+                                      exec_opts=exec_opts)["_trades"]
+
+
+def test_exec_opts_side_filters(df):
+    sig, is_long, sl, tp = _random_signals(df)
+    tr = _sim(df, sig, is_long, sl, tp, {"allow_short": False}); assert len(tr) > 0 and (tr["Size"] > 0).all()
+    tr = _sim(df, sig, is_long, sl, tp, {"allow_long": False}); assert len(tr) > 0 and (tr["Size"] < 0).all()
+
+
+def test_exec_opts_session_and_exit_time(df):
+    sig, is_long, sl, tp = _random_signals(df)
+    tr = _sim(df, sig, is_long, sl, tp, {"session_start": 1000, "session_end": 1400, "exit_time": 1555})
+    assert len(tr) > 0
+    sig_times = pd.DatetimeIndex(tr["EntryTime"]) - pd.Timedelta(minutes=5)   # בר האות הוא זה שלפני המילוי (5 דקות)
+    mins = sig_times.hour * 60 + sig_times.minute
+    assert ((mins >= 600) & (mins < 840)).all(), "כניסה מחוץ לחלון הסשן"
+    ex = pd.DatetimeIndex(tr["ExitTime"]); assert ((ex.hour * 60 + ex.minute) <= 955).all(), "יציאה אחרי שעת היציאה הכפויה"
+
+
+def test_exec_opts_time_stop(df):
+    sig, is_long, sl, tp = _random_signals(df)
+    tr = _sim(df, sig, is_long, sl, tp, {"time_stop_bars": 6})
+    idx = {t: i for i, t in enumerate(df.index)}
+    held = np.array([idx[b] - idx[a] for a, b in zip(tr["EntryTime"], tr["ExitTime"])])
+    assert len(tr) > 0 and (held <= 6).all()
+
+
+def test_exec_opts_noop_is_identical(df):
+    sig, is_long, sl, tp = _random_signals(df)
+    a = _sim(df, sig, is_long, sl, tp, None); b = _sim(df, sig, is_long, sl, tp, {"allow_long": True, "allow_short": True, "session_start": 0, "exit_time": 0})
+    assert len(a) == len(b) and np.allclose(a["PnL"].to_numpy(), b["PnL"].to_numpy())

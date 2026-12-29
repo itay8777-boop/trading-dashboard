@@ -22,6 +22,7 @@ from . import strategy as S
 # ------------------------------------------------------------------ רישום המנועים
 # params: (INPUT_NAME, engine_kwarg, caster, default)
 _I, _F, _B = int, float, None   # _B = בוליאני (ראו _cast)
+MNQ_TICK = 0.25
 
 
 def _cast(caster, raw):
@@ -32,6 +33,42 @@ def _cast(caster, raw):
             return raw.strip().lower() in ("1", "true", "on", "yes")
         return bool(raw)
     return caster(raw)
+
+
+# ------------------------------------------------------------------ אפשרויות ביצוע משותפות
+# קבוצות "יציאה" ו"סינון" שמתווספות לכל אסטרטגיה שרצה דרך הסימולטור המשותף. השמות
+# שכבר קיימים בתבנית של המנוע (למשל BE_R ב-ORB) לא מתווספים שוב.
+SHARED_EXEC_PARAMS = [
+    # (שם קלט, שם ב-exec_opts, טיפוס, ברירת מחדל, קבוצה)
+    ("BE_R", "be_r", _F, 0.0, "exit"), ("TRAIL_R", "trail_r", _F, 0.0, "exit"),
+    ("TIME_STOP_BARS", "time_stop_bars", _I, 0, "exit"), ("EXIT_TIME", "exit_time", _I, 0, "exit"),
+    ("ALLOW_LONG", "allow_long", _B, True, "filter"), ("ALLOW_SHORT", "allow_short", _B, True, "filter"),
+    ("SESSION_START", "session_start", _I, 0, "filter"), ("SESSION_END", "session_end", _I, 0, "filter"),
+    ("REGIME_MA", "regime_ma", _I, 0, "filter"), ("REGIME_MODE", "regime_mode", _I, 1, "filter"),
+]
+SHARED_EXEC_NAMES = {p[0] for p in SHARED_EXEC_PARAMS}
+_SHARED_HEADERS = {"exit": "# section: יציאה (משותף לכל האסטרטגיות)", "filter": "# section: סינון (משותף לכל האסטרטגיות)"}
+
+
+def _with_shared_block(code: str) -> str:
+    """מוסיף לתבנית את שורות ה-# input המשותפות שעדיין לא קיימות בה, בשתי קבוצות."""
+    present = {it["name"] for it in S.parse_strategy_inputs(code)}
+    out = code if code.endswith("\n") else code + "\n"
+    for group in ("exit", "filter"):
+        lines = [f"{name} = {default!r}  # input" for name, _k, _c, default, g in SHARED_EXEC_PARAMS if g == group and name not in present]
+        if lines:
+            out += _SHARED_HEADERS[group] + "\n" + "\n".join(lines) + "\n"
+    return out
+
+
+def _attach_shared(engines: dict) -> dict:
+    for key, eng in engines.items():
+        if not eng.get("shared_exec"):
+            continue
+        eng["code"] = _with_shared_block(eng["code"])
+        own = {p[0] for p in eng["params"]}
+        eng["exec_params"] = [(n, k, c, d) for n, k, c, d, _g in SHARED_EXEC_PARAMS if n not in own]
+    return engines
 
 
 def _params_from_code(code: str) -> list:
@@ -56,6 +93,7 @@ ENGINES: dict[str, dict] = {
         "default_marker": True,
     },
     "hammer_rsi": {
+        "shared_exec": True,
         "title": "נר פטיש + RSI",
         "desc": "היפוך: נר פטיש (או פטיש הפוך), עם פילטר RSI קיצוני שאפשר לכבות. סטופ ויעד קבועים "
                 "בנקודות. לונג ושורט.",
@@ -66,6 +104,7 @@ ENGINES: dict[str, dict] = {
         "runner": S.run_hammer_rsi_backtest,
     },
     "fib_golden": {
+        "shared_exec": True,
         "title": "פיבונאצ'י + יחס הזהב",
         "desc": "נקודות מפנה מגדירות רגל; כניסה בתיקון 0.618 עם אישור RSI/נר, "
                 "סטופ מעבר לנקודת המפנה, יעד בהארכת 1.618. לונג ושורט.",
@@ -80,6 +119,7 @@ ENGINES: dict[str, dict] = {
         "runner": S.run_fib_golden_backtest,
     },
     "orb": {
+        "shared_exec": True,
         "title": "פריצת טווח פתיחה (ORB)",
         "desc": "הגבוה/הנמוך של הדקות הראשונות בסשן האמריקאי מגדירים טווח; סגירה "
                 "מחוצה לו = כניסה. סטופ בצד השני, יעד לפי יחס סיכון/סיכוי, יציאה בסוף היום.",
@@ -95,6 +135,7 @@ ENGINES: dict[str, dict] = {
         "runner": S.run_orb_backtest,
     },
     "ma_pullback": {
+        "shared_exec": True,
         "title": "חזרה לממוצע היומי במגמה",
         "desc": "המבנה מהגרף הגבוה (יומי / 4 שעות / שעה): ממוצע נע עולה = מגמת עלייה. על הטיים-פריים הנסחר מחכים לנגיעה "
                 "באזור הממוצע ולנר שסוגר חזרה מעליו, סטופ מתחת לשפל הנגיעה, יעד ביחס סיכון-סיכוי. "
@@ -109,6 +150,7 @@ ENGINES: dict[str, dict] = {
         "runner": S.run_ma_pullback_backtest,
     },
     "wyckoff": {
+        "shared_exec": True,
         "title": "וויקוף: Spring / Upthrust",
         "desc": "טווח מסחר (צבירה/הפצה) בין תמיכה להתנגדות; שבירה כוזבת מתחת לתמיכה "
                 "שנסגרת חזרה בטווח, על נפח נמוך, עם אישור בנר הבא. יעד ההתנגדות, סטופ מתחת ל-Spring.",
@@ -121,6 +163,7 @@ ENGINES: dict[str, dict] = {
         "runner": S.run_wyckoff_backtest,
     },
     "vwap_revert": {
+        "shared_exec": True,
         "title": "חזרה ל-VWAP",
         "desc": "כשהמחיר מתרחק מה-VWAP היומי ו-RSI קיצוני ומתהפך — נכנסים נגד "
                 "התנועה עם יעד ב-VWAP וסטופ קבוע. סשן רגיל בלבד כברירת מחדל.",
@@ -197,6 +240,7 @@ ENGINES: dict[str, dict] = {
         "runner": S.run_bb_rsi_reversal_backtest,
     },
 }
+ENGINES = _attach_shared(ENGINES)
 
 # שמות ה-"# input" המוכרים לכל מנוע (משלים את RECOGNIZED_STRATEGY_INPUTS ב-strategy.py
 # כך שגם המנועים החדשים מסומנים כ"נתמכים" בלשונית Settings).
@@ -232,12 +276,29 @@ def build_kwargs(key: str, overrides: dict) -> dict:
     return kwargs
 
 
+def exec_options(key: str, overrides: dict) -> dict:
+    """ערכי קבוצות "יציאה"/"סינון" המשותפות (אם המנוע תומך) -> מילון exec_opts לסימולטור."""
+    out = {}
+    for name, k, caster, default in ENGINES[key].get("exec_params", []):
+        raw = overrides.get(name)
+        if raw is None or raw == "":
+            out[k] = default; continue
+        try:
+            out[k] = _cast(caster, raw)
+        except (TypeError, ValueError):
+            out[k] = default
+    return out
+
+
 def run_engine(key: str, df: pd.DataFrame, common: dict, overrides: dict) -> dict:
     import inspect
     runner = ENGINES[key]["runner"]
     params = inspect.signature(runner).parameters
     common = {k: v for k, v in common.items() if k in params}
-    return runner(df, **common, **build_kwargs(key, overrides))
+    kwargs = build_kwargs(key, overrides)
+    if "exec_opts" in params and ENGINES[key].get("exec_params"):
+        kwargs["exec_opts"] = exec_options(key, overrides)
+    return runner(df, **common, **kwargs)
 
 
 def code_overrides(code: str) -> dict:
@@ -496,6 +557,8 @@ LABELS: dict[str, tuple[str, str]] = {
     "STOP_ATR": ("Stop Below Low (ATR)", "סטופ מתחת לשפל הנגיעה"), "MAX_BARS": ("Time Exit (bars)", "יציאה אחרי נרות"),
     "MIN_RANGE_PCT": ("Min Range (% of price)", "טווח מינימלי באחוז מהמחיר, 0 = כבוי"), "MAX_RANGE_PCT": ("Max Range (% of price)", "טווח מקסימלי באחוז מהמחיר"),
     "ALLOW_LONG": ("Allow Long", "לאפשר לונג"),
+    "TIME_STOP_BARS": ("Time Stop (bars)", "יציאה אחרי N נרות, 0 = כבוי"), "EXIT_TIME": ("Exit Time (HHMM)", "יציאה כפויה בשעה, ניו-יורק, 0 = כבוי"),
+    "SESSION_START": ("Session Start (HHMM)", "כניסות רק משעה, 0 = כבוי"), "SESSION_END": ("Session End (HHMM)", "כניסות רק עד שעה, 0 = כבוי"),
     "MIN_STREAK": ("Min Streak", "אורך רצף מינימלי"), "BODY_RATIO": ("Body Ratio", "יחס גוף לטווח"), "STOP_BUFFER_TICKS": ("Stop Buffer (ticks)", "מרווח סטופ בטיקים"),
     "TRAIL_ACTIVATE": ("Trail Activate (pts)", "הפעלת סטופ נגרר אחרי"), "SKIP_FIRST_MINUTES": ("Skip First Minutes", "לדלג על הדקות הראשונות"), "USE_FIXED_STOP": ("Fixed Stop", "סטופ קבוע"),
     "START_HOUR_ET": ("Start Hour (ET)", "שעת התחלה"), "END_HOUR_ET": ("End Hour (ET)", "שעת סיום"), "USE_FIXED_TP": ("Fixed Target", "יעד קבוע"), "USE_LOWEST_VOLUME": ("Lowest Volume Filter", "פילטר נפח נמוך"),
@@ -648,7 +711,7 @@ def walk_forward(key: str, df: pd.DataFrame, common: dict, base_overrides: dict,
 
 # ================================================================ רגישות לעלויות
 def cost_sensitivity(key: str, df: pd.DataFrame, common: dict, overrides: dict,
-                     slippages=(0, 2, 4, 8), commissions=(0.0, 0.75, 1.5)) -> dict:
+                     slippages=(0, 2, 4, 8), commissions=(0.0, 1.0, 1.5)) -> dict:
     """אותה אסטרטגיה עם כמה רמות סליפג' (כניסה; ביציאה = ×1.5) ועמלות. אסטרטגיה
     שמתה ב-4 טיקים לא תשרוד בשוק אמיתי."""
     cash = float(common.get("cash", 100_000.0))
@@ -664,3 +727,35 @@ def cost_sensitivity(key: str, df: pd.DataFrame, common: dict, overrides: dict,
             rows.append({"slip": slip, "comm": comm, "net": q["net"], "pf": q["pf"], "trades": q["trades"], "win": q["win_rate"]})
     base = next((r for r in rows if r["slip"] == 0 and r["comm"] == 0.0), None)
     return {"rows": rows, "slippages": list(slippages), "commissions": list(commissions), "base_net": base["net"] if base else None}
+
+
+# ================================================================ פסק דין אוטומטי
+def verdict(trades: pd.DataFrame, cash: float, multiplier: float = 2.0, size: float = 1.0,
+            range_start=None, range_end=None) -> dict:
+    """ירוק / צהוב / אדום לפי רשימה קבועה, מחושב על העסקאות של הריצה:
+    PF על 30% האחרונים של טווח הבדיקה (מחוץ למדגם) מעל 1.1, לפחות 80% שנים חיוביות,
+    שורד עוד 4 טיקים לעסקה (2 כניסה + 2 יציאה), לפחות 100 עסקאות, ורווח חיובי."""
+    out = {"level": "red", "checks": [], "oos_pf": float("nan"), "pos_years": 0, "years": 0}
+    if trades is None or trades.empty:
+        out["checks"].append(("אין עסקאות", False)); return out
+    pnl = trades["PnL"].to_numpy(float)
+    et = pd.DatetimeIndex(trades["EntryTime"])
+    t0 = pd.Timestamp(range_start) if range_start is not None else et.min()
+    t1 = pd.Timestamp(range_end) if range_end is not None else et.max()
+    cut = t0 + (t1 - t0) * 0.7
+    oos = pnl[et >= cut]
+    pf = lambda x: (x[x > 0].sum() / -x[x < 0].sum()) if (x < 0).any() else (float("inf") if (x > 0).any() else 0.0)
+    oos_pf = pf(oos) if len(oos) else 0.0
+    yrs = pd.Series(pnl).groupby(et.year).sum(); pos = int((yrs > 0).sum()); ny = int(len(yrs))
+    stress = pnl - 4 * MNQ_TICK * float(multiplier) * float(size)
+    checks = [
+        (f"PF מחוץ למדגם {oos_pf:.2f} (נדרש מעל 1.10, {len(oos)} עסקאות)", oos_pf > 1.10 and len(oos) >= 30),
+        (f"שנים חיוביות {pos} מתוך {ny} (נדרש 80%)", ny > 0 and pos / ny >= 0.8),
+        (f"שורד עוד 4 טיקים לעסקה: PF {pf(stress):.2f}", pf(stress) > 1.0),
+        (f"{len(pnl)} עסקאות (נדרש 100 לפחות)", len(pnl) >= 100),
+        (f"רווח נקי {pnl.sum():,.0f}$", pnl.sum() > 0),
+    ]
+    ok = sum(1 for _c, v in checks if v)
+    out.update(checks=checks, oos_pf=oos_pf, pos_years=pos, years=ny,
+               level=("green" if ok == len(checks) else "yellow" if pnl.sum() > 0 and ok >= 3 else "red"))
+    return out

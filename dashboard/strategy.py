@@ -81,6 +81,7 @@ RECOGNIZED_STRATEGY_INPUTS = {
     "STOP_PTS": "stop_pts", "ALLOW_SHORT": "allow_short", "HTF_HOURS": "htf_hours", "REGIME_MODE": "regime_mode",
     "BE_R": "be_r", "TRAIL_R": "trail_r", "MIN_RANGE_ATR": "min_range_atr", "MAX_RANGE_ATR": "max_range_atr",
     "MIN_RANGE_PCT": "min_range_pct", "MAX_RANGE_PCT": "max_range_pct", "ALLOW_LONG": "allow_long",
+    "TIME_STOP_BARS": "time_stop_bars", "EXIT_TIME": "exit_time", "SESSION_START": "session_start", "SESSION_END": "session_end",
     # fib_golden (run_fib_golden_backtest)
     "SWING_BARS": "swing_bars",
     "MIN_LEG_PTS": "min_leg_pts",
@@ -309,7 +310,8 @@ def run_fast_sma_crossover_backtest(df: pd.DataFrame, *, cash: float = 100_000.0
                                     commission_per_contract: float = 0.0,
                                     market_order: bool = True,
                                     tick_size: float = MNQ_TICK_SIZE,
-                                    exit_slippage_ticks: float | None = None, fill_mode: str = "realistic") -> dict:
+                                    exit_slippage_ticks: float | None = None, fill_mode: str = "realistic",
+                             exec_opts: dict | None = None) -> dict:
     """מנוע וקטורי (numpy/pandas) מיוחד לאסטרטגיית חציית SMA20 - לא לולאת בר-אחר-בר
     כמו run_backtest/backtesting.py. משמש את "Full backtest" (2.5 מיליון ברים):
     profiling מדד ש-backtesting.py, בגלל חשבונאות פר-בר (הזמנות/מרווח/equity),
@@ -557,7 +559,8 @@ def run_hammer_rsi_backtest(df: pd.DataFrame, *, cash: float = 100_000.0,
                             stop_loss_pts: float = 50.0,
                             take_profit_pts: float = 100.0,
                             use_rsi: bool = True,
-                            exit_slippage_ticks: float | None = None, fill_mode: str = "realistic") -> dict:
+                            exit_slippage_ticks: float | None = None, fill_mode: str = "realistic",
+                             exec_opts: dict | None = None) -> dict:
     """היפוך-מגמה וקטורי (long *ו-*short, בניגוד ל-run_fast_sma_crossover_backtest
     שהוא long-only): נר פטיש/פטיש-הפוך מסונן ע"י קיצון RSI. יציאה בסטופ-לוס/
     טייק-פרופיט - הראשון שנוגע בו high/low בפועל של הבר, לא רק close.
@@ -873,7 +876,8 @@ def run_fib_golden_backtest(df: pd.DataFrame, *, cash: float = 100_000.0,
                             candle_confirm: bool = True,
                             ema_trend: int = 200,
                             allow_short: bool = True,
-                            exit_slippage_ticks: float | None = None, fill_mode: str = "realistic") -> dict:
+                            exit_slippage_ticks: float | None = None, fill_mode: str = "realistic",
+                             exec_opts: dict | None = None) -> dict:
     """ראו ההסבר בראש הקטע (fib_golden). מחזיר את אותו מבנה תוצאה בדיוק כמו
     run_hammer_rsi_backtest, כך שכל הממשק (Key Stats / Performance / Trades /
     markers) עובד בלי שינוי."""
@@ -1167,18 +1171,67 @@ def _simulate_signed_signals(*, times, open_, high, low, close, n,
                              extras: list | None = None,
                              exit_slippage_amount: float | None = None, fill_mode: str = "realistic",
                              tick_size: float = MNQ_TICK_SIZE,
-                             be_r: float = 0.0, trail_r: float = 0.0) -> dict:
+                             be_r: float = 0.0, trail_r: float = 0.0,
+                             exec_opts: dict | None = None) -> dict:
     """הלב המשותף של המנועים המהירים: לכל אות (ממוין בזמן) מילוי בפתיחת הבר
     הבא, ואז חיפוש וקטורי של הבר הראשון שנוגע בסטופ/יעד (או יציאה כפויה ב-
     max_exit_idx - למשל סוף הסשן). עסקאות בלעדיות; dedupe_key (למשל תאריך)
     מאפשר "עסקה אחת לכל מפתח". סטופ ויעד באותו בר -> פסימי (סטופ)."""
+    # ---- אפשרויות ביצוע משותפות (קבוצות "יציאה" ו"סינון" בכל אסטרטגיה) ----
+    eo = dict(exec_opts or {})
+    sig_idx = np.asarray(sig_idx, dtype=int); sig_is_long = np.asarray(sig_is_long, dtype=bool)
+    sl_levels = np.asarray(sl_levels, dtype=float); tp_levels = np.asarray(tp_levels, dtype=float)
+    if eo and len(sig_idx):
+        keep = np.ones(len(sig_idx), dtype=bool)
+        if not eo.get("allow_long", True):
+            keep &= ~sig_is_long
+        if not eo.get("allow_short", True):
+            keep &= sig_is_long
+        idx_all = pd.DatetimeIndex(times)
+        mod_all = _minute_of_day(idx_all)
+        s_start, s_end = int(eo.get("session_start") or 0), int(eo.get("session_end") or 0)
+        if s_start or s_end:
+            a = (s_start // 100) * 60 + s_start % 100 if s_start else 0
+            b = (s_end // 100) * 60 + s_end % 100 if s_end else 24 * 60
+            m = mod_all[sig_idx]
+            keep &= (m >= a) & (m < b) if a <= b else ((m >= a) | (m < b))   # טווח שחוצה חצות
+        rm = int(eo.get("regime_ma") or 0)
+        if rm > 0:
+            rg = _daily_regime(idx_all, np.asarray(close, float), np.asarray(high, float), np.asarray(low, float), rm, int(eo.get("regime_slope") or 10))
+            if int(eo.get("regime_mode") or 1) == 2:
+                keep &= np.where(sig_is_long, ~rg["bear"][sig_idx], ~rg["bull"][sig_idx])
+            else:
+                keep &= np.where(sig_is_long, rg["bull"][sig_idx], rg["bear"][sig_idx])
+        if not keep.all():
+            kidx = np.flatnonzero(keep)
+            sig_idx, sig_is_long = sig_idx[kidx], sig_is_long[kidx]
+            sl_levels, tp_levels = sl_levels[kidx], tp_levels[kidx]
+            if max_exit_idx is not None: max_exit_idx = np.asarray(max_exit_idx)[kidx]
+            if dedupe_key is not None: dedupe_key = np.asarray(dedupe_key)[kidx]
+            if extras is not None: extras = [extras[k] for k in kidx]
+        # יציאה כפויה לפי שעה (HHMM, שעון ניו-יורק) ו/או אחרי N נרות
+        ex_t, ts_bars = int(eo.get("exit_time") or 0), int(eo.get("time_stop_bars") or 0)
+        if (ex_t or ts_bars) and len(sig_idx):
+            mx = np.full(len(sig_idx), n - 1, dtype=int) if max_exit_idx is None else np.asarray(max_exit_idx, dtype=int).copy()
+            if ex_t:
+                lim = (ex_t // 100) * 60 + ex_t % 100
+                day_codes, _ = pd.factorize(idx_all.normalize())
+                pos = np.arange(n)
+                last_ok = pd.Series(np.where(mod_all <= lim, pos, -1)).groupby(day_codes).transform("max").to_numpy()
+                day_exit = np.where(last_ok >= 0, last_ok, pos)
+                mx = np.minimum(mx, day_exit[np.minimum(sig_idx + 1, n - 1)])
+            if ts_bars > 0:
+                mx = np.minimum(mx, sig_idx + 1 + ts_bars)
+            max_exit_idx = mx
+        if float(eo.get("be_r") or 0) > 0: be_r = float(eo["be_r"])
+        if float(eo.get("trail_r") or 0) > 0: trail_r = float(eo["trail_r"])
     order = np.argsort(sig_idx, kind="stable")
     sig_idx, sig_is_long = sig_idx[order], sig_is_long[order]
     sl_levels, tp_levels = sl_levels[order], tp_levels[order]
     if max_exit_idx is not None:
-        max_exit_idx = max_exit_idx[order]
+        max_exit_idx = np.asarray(max_exit_idx)[order]
     if dedupe_key is not None:
-        dedupe_key = dedupe_key[order]
+        dedupe_key = np.asarray(dedupe_key)[order]
     if extras is not None:
         extras = [extras[k] for k in order]
     mode = fill_mode if fill_mode in FILL_MODES else "realistic"
@@ -1334,7 +1387,8 @@ def run_orb_backtest(df: pd.DataFrame, *, cash: float = 100_000.0, size: float =
                      be_r: float = 0.0, trail_r: float = 0.0,
                      min_range_atr: float = 0.0, max_range_atr: float = 0.0,
                      min_range_pct: float = 0.0, max_range_pct: float = 0.0, allow_long: bool = True,
-                         exit_slippage_ticks: float | None = None, fill_mode: str = "realistic") -> dict:
+                         exit_slippage_ticks: float | None = None, fill_mode: str = "realistic",
+                             exec_opts: dict | None = None) -> dict:
     if df is None or len(df) < 50:
         raise StrategyCompileError("אין מספיק נרות להרצה")
     print(f"Backtest starting on {len(df)} bars from {df.index[0]} to {df.index[-1]}", flush=True)
@@ -1411,7 +1465,7 @@ def run_orb_backtest(df: pd.DataFrame, *, cash: float = 100_000.0, size: float =
         size=size, slippage_amount=slippage_amount, cash=cash, multiplier=multiplier,
         commission_per_contract=commission_per_contract, extras=extras,
         exit_slippage_amount=(None if exit_slippage_ticks is None else float(exit_slippage_ticks) * float(tick_size)),
-        fill_mode=fill_mode, tick_size=tick_size, be_r=float(be_r), trail_r=float(trail_r),
+        fill_mode=fill_mode, tick_size=tick_size, be_r=float(be_r), trail_r=float(trail_r), exec_opts=exec_opts,
     )
 
 
@@ -1444,7 +1498,8 @@ def run_vwap_revert_backtest(df: pd.DataFrame, *, cash: float = 100_000.0, size:
                              stop_pts: float = 30.0, rth_only: bool = True,
                              allow_short: bool = True,
                              session_open: str = "09:30", exit_time: str = "15:55",
-                         exit_slippage_ticks: float | None = None, fill_mode: str = "realistic") -> dict:
+                         exit_slippage_ticks: float | None = None, fill_mode: str = "realistic",
+                             exec_opts: dict | None = None) -> dict:
     if df is None or len(df) < 50:
         raise StrategyCompileError("אין מספיק נרות להרצה")
     print(f"Backtest starting on {len(df)} bars from {df.index[0]} to {df.index[-1]}", flush=True)
@@ -1486,7 +1541,7 @@ def run_vwap_revert_backtest(df: pd.DataFrame, *, cash: float = 100_000.0, size:
         size=size, slippage_amount=slippage_amount, cash=cash, multiplier=multiplier,
         commission_per_contract=commission_per_contract,
         exit_slippage_amount=(None if exit_slippage_ticks is None else float(exit_slippage_ticks) * float(tick_size)),
-        fill_mode=fill_mode, tick_size=tick_size,
+        fill_mode=fill_mode, tick_size=tick_size, exec_opts=exec_opts,
     )
 
 
@@ -1536,7 +1591,8 @@ def run_wyckoff_backtest(df: pd.DataFrame, *, cash: float = 100_000.0, size: flo
                          vol_max_ratio: float = 1.2, confirm_next: bool = True, target_frac: float = 1.0,
                          stop_buffer_pts: float = 8.0, max_bars: int = 120, ema_trend: int = 0,
                          allow_short: bool = True,
-                         exit_slippage_ticks: float | None = None, fill_mode: str = "realistic") -> dict:
+                         exit_slippage_ticks: float | None = None, fill_mode: str = "realistic",
+                             exec_opts: dict | None = None) -> dict:
     range_bars = max(5, int(range_bars))
     if df is None or len(df) < range_bars + 30:
         raise StrategyCompileError("אין מספיק נרות להרצה")
@@ -1600,7 +1656,7 @@ def run_wyckoff_backtest(df: pd.DataFrame, *, cash: float = 100_000.0, size: flo
         size=size, slippage_amount=slippage_amount, cash=cash, multiplier=multiplier,
         commission_per_contract=commission_per_contract, extras=extras,
         exit_slippage_amount=(None if exit_slippage_ticks is None else float(exit_slippage_ticks) * float(tick_size)),
-        fill_mode=fill_mode, tick_size=tick_size,
+        fill_mode=fill_mode, tick_size=tick_size, exec_opts=exec_opts,
     )
 
 
@@ -2808,7 +2864,8 @@ def run_ma_pullback_backtest(df: pd.DataFrame, *, cash: float = 100_000.0, size:
                              reclaim_atr: float = 0.1, touch_window: int = 36, stop_atr: float = 0.5,
                              stop_pts: float = 0.0, target_rr: float = 2.0, max_bars: int = 400,
                              rth_only: bool = True, allow_short: bool = False, htf_hours: int = 24,
-                             exit_slippage_ticks: float | None = None, fill_mode: str = "realistic") -> dict:
+                             exit_slippage_ticks: float | None = None, fill_mode: str = "realistic",
+                             exec_opts: dict | None = None) -> dict:
     if df is None or len(df) < 200:
         raise StrategyCompileError("אין מספיק נרות להרצה")
     print(f"Backtest starting on {len(df)} bars from {df.index[0]} to {df.index[-1]}", flush=True)
@@ -2859,7 +2916,7 @@ def run_ma_pullback_backtest(df: pd.DataFrame, *, cash: float = 100_000.0, size:
         size=size, slippage_amount=slippage_amount, cash=cash, multiplier=multiplier,
         commission_per_contract=commission_per_contract, extras=extras,
         exit_slippage_amount=(None if exit_slippage_ticks is None else float(exit_slippage_ticks) * float(tick_size)),
-        fill_mode=fill_mode, tick_size=tick_size,
+        fill_mode=fill_mode, tick_size=tick_size, exec_opts=exec_opts,
     )
 
 

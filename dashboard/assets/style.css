@@ -1105,3 +1105,28 @@ tr.trade-row { cursor: pointer; } tr.trade-row:hover td { background: rgba(61,12
 }
 .run-inputs-banner { background: rgba(255, 193, 7, 0.14); border: 1px solid #FFC107; color: #FFD54F; }
 .run-inputs-warning { background: rgba(239, 83, 80, 0.14); border: 1px solid #EF5350; color: #FF8A80; }
+/* --- כיוונון: פסק דין, בסיס להשוואה, ריבוי טיים-פריימים --- */
+.verdict-pill { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 700; margin-inline: 6px; cursor: help; }
+.verdict-pill.green { background: rgba(31,191,143,.18); color: var(--up); border: 1px solid rgba(31,191,143,.5); }
+.verdict-pill.yellow { background: rgba(226,185,59,.16); color: #E2B93B; border: 1px solid rgba(226,185,59,.5); }
+.verdict-pill.red { background: rgba(240,71,90,.16); color: var(--down); border: 1px solid rgba(240,71,90,.5); }
+.base-btn { background: transparent; border: 1px solid var(--line-strong); color: var(--text-muted); border-radius: 6px; padding: 2px 9px; font-size: 11.5px; cursor: pointer; margin-inline: 4px; font-family: inherit; }
+.base-btn:hover { color: var(--text); border-color: var(--text-muted); }
+.lab-delta { font-size: 11.5px; color: var(--text-muted); unicode-bidi: plaintext; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 42vw; }
+.lab-delta .pos { color: var(--up); } .lab-delta .neg { color: var(--down); }
+.multi-tf-wrap { display: flex; align-items: center; gap: 6px; }
+.tf-multi label { font-size: 11.5px; margin-inline-end: 6px; color: var(--text-muted); display: inline-flex; align-items: center; gap: 3px; }
+.run-btn.secondary { background: var(--surface-2); color: var(--text); border: 1px solid var(--line-strong); }
+.multi-tf td, .multi-tf th { font-size: 12.5px; }
+.opt-heat { margin: 8px 0 10px; }
+.param-section { font-size: 11.5px; font-weight: 700; color: var(--text-muted); letter-spacing: .02em; padding: 8px 2px 0; border-top: 1px dashed var(--line-strong); margin-top: 4px; }
+.multi-tf-wrap { flex-wrap: wrap; min-width: 0; }
+.tester-bar { min-width: 0; overflow-x: hidden; }
+/* שורת העבודה נשברת לשורות במקום לגלוש; תוויות הפרמטרים נשברות לשתי שורות */
+.tester-bar .tester-bar-row { flex-wrap: wrap !important; row-gap: 8px; }
+.tester-bar .tester-bar-row > * { min-width: 0; }
+.tester-bar .ctl-label, .tester-bar .ctl-he, .tester-bar .ctl-en { white-space: normal; overflow-wrap: anywhere; line-height: 1.25; }
+.tester-bar .param-field { max-width: 100%; }
+/* קבוצת הפעולות בשורת העבודה נשברת לשורות; השורה השנייה: ריבוי טיים-פריימים */
+.tester-bar .wb-actions { flex: 1 1 100%; flex-wrap: wrap; row-gap: 6px; justify-content: flex-start; min-width: 0; }
+.tester-bar .multi-tf-wrap { flex: 1 1 100%; order: 10; }
