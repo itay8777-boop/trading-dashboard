@@ -145,7 +145,7 @@
        את חוד המשולש בדיוק על גובה המחיר. */
     function createTradeMarkers() {
         var points = [], chartRef = null, seriesRef = null, requestUpdate = null;
-        var TRI_W = 6, TRI_H = 9;
+        var TRI_W = 4, TRI_H = 7;
 
         var renderer = {
             draw: function (target) {
@@ -183,7 +183,7 @@
                         ctx.fill();
 
                         if (showText && p.text) {
-                            ctx.fillStyle = "#FFFFFF";
+                            ctx.fillStyle = (document.documentElement.getAttribute("data-theme") === "light") ? "#1F2937" : "#E6E8EE";
                             ctx.fillText(p.text, x, up ? y + TRI_H + 2 : y + 3);
                         }
                     }

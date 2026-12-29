@@ -1130,3 +1130,93 @@ tr.trade-row { cursor: pointer; } tr.trade-row:hover td { background: rgba(61,12
 /* קבוצת הפעולות בשורת העבודה נשברת לשורות; השורה השנייה: ריבוי טיים-פריימים */
 .tester-bar .wb-actions { flex: 1 1 100%; flex-wrap: wrap; row-gap: 6px; justify-content: flex-start; min-width: 0; }
 .tester-bar .multi-tf-wrap { flex: 1 1 100%; order: 10; }
+
+/* =========================================================================
+   סבב עיצוב דצמבר 2026: היררכיה, צפיפות, מצב בהיר
+   ========================================================================= */
+/* --- קבוצות פרמטרים מתקפלות --- */
+.param-groups { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+.param-group { border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-1); padding: 0 10px 8px; }
+.param-group[open] { padding-bottom: 10px; }
+.param-group > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 8px; padding: 9px 2px; font-size: 12.5px; font-weight: 700; color: var(--text); user-select: none; }
+.param-group > summary::-webkit-details-marker { display: none; }
+.param-group > summary::before { content: "▸"; color: var(--muted); font-size: 11px; transition: transform .15s; }
+.param-group[open] > summary::before { transform: rotate(90deg); }
+.param-group-count { font-size: 10.5px; font-weight: 500; color: var(--muted); background: var(--surface-2); border-radius: 999px; padding: 1px 7px; }
+.tester-bar .param-group .settings-grid { margin-top: 2px; gap: 8px; }
+.tester-bar .param-field { flex: 1 1 calc(33.333% - 8px); max-width: calc(33.333% - 6px); min-width: 150px; min-height: 74px; background: var(--surface-2); border: none; border-radius: var(--radius-sm); padding: 8px 10px; }
+.tester-bar .param-field .ctl-en { font-size: 12px; font-weight: 600; }
+.tester-bar .param-field .ctl-he { font-size: 10.5px; }
+.tester-bar .param-field .num-input.tiny { width: 100%; font-variant-numeric: tabular-nums; text-align: left; direction: ltr; }
+/* תיבת סימון -> מתג */
+.param-field.is-bool .strategy-input-checkbox input[type=checkbox] { appearance: none; -webkit-appearance: none; width: 34px; height: 18px; border-radius: 999px; background: var(--line-strong); position: relative; cursor: pointer; outline: none; transition: background .15s; }
+.param-field.is-bool .strategy-input-checkbox input[type=checkbox]::after { content: ""; position: absolute; top: 2px; inset-inline-start: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; transition: transform .15s; }
+.param-field.is-bool .strategy-input-checkbox input[type=checkbox]:checked { background: var(--blue); }
+.param-field.is-bool .strategy-input-checkbox input[type=checkbox]:checked::after { transform: translateX(-16px); }
+html[dir=ltr] .param-field.is-bool .strategy-input-checkbox input[type=checkbox]:checked::after { transform: translateX(16px); }
+/* --- שורת עבודה: ראשית + "עוד אפשרויות" --- */
+.wb-more { margin-top: 8px; }
+.wb-more > summary { list-style: none; cursor: pointer; font-size: 11.5px; color: var(--muted); padding: 4px 2px; user-select: none; }
+.wb-more > summary::-webkit-details-marker { display: none; }
+.wb-more > summary::before { content: "⋯ "; }
+.wb-more-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 6px 2px 2px; }
+.tester-bar .multi-tf-wrap { flex: 0 1 auto; order: 0; }
+/* --- רצועת סיכום מתחת לשם --- */
+.summary-strip { margin-top: 6px; }
+.summary-strip-inner { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.sum-chip { display: inline-flex; align-items: baseline; gap: 6px; background: var(--surface-2); border-radius: 999px; padding: 3px 10px; font-size: 12px; }
+.sum-k { color: var(--muted); font-size: 11px; } .sum-v { font-weight: 700; font-variant-numeric: tabular-nums; unicode-bidi: plaintext; }
+.sum-chip.pos .sum-v { color: var(--up); } .sum-chip.neg .sum-v { color: var(--down); }
+.chip-delta { font-size: 10.5px; font-weight: 600; unicode-bidi: plaintext; } .chip-delta.pos { color: var(--up); } .chip-delta.neg { color: var(--down); }
+.sum-base { font-size: 11px; color: var(--muted-2); }
+.summary-empty { font-size: 12px; color: var(--muted); margin-top: 4px; }
+/* --- KPI דחוס עם הפרש מהבסיס --- */
+.kpi-grid { grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.kpi { padding: 9px 12px 8px; border: none; background: var(--surface-1); }
+.kpi-value-row { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.kpi-value-row .kpi-value, .kpi-value-row > :first-child { font-size: 19px; font-weight: 700; letter-spacing: -.01em; font-variant-numeric: tabular-nums; unicode-bidi: plaintext; }
+.kpi.pos .kpi-value-row > :first-child { color: var(--up); } .kpi.neg .kpi-value-row > :first-child { color: var(--down); }
+.kpi-delta { font-size: 11px; font-weight: 600; unicode-bidi: plaintext; } .kpi-delta.pos { color: var(--up); } .kpi-delta.neg { color: var(--down); }
+/* --- לשונית אסטרטגיות --- */
+.cat-intro { margin: 2px 0 10px; }
+.cat-section { margin-bottom: 18px; }
+.cat-section-head { display: flex; align-items: baseline; gap: 10px; margin: 0 0 8px; }
+.cat-section-title { font-size: 14px; font-weight: 700; }
+.cat-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; }
+.cat-card { background: var(--surface-1); border: none; border-radius: var(--radius); padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+.cat-card.saved { background: linear-gradient(180deg, rgba(61,123,255,.08), transparent 60%), var(--surface-1); }
+.cat-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.cat-title { font-weight: 700; font-size: 13.5px; }
+.cat-desc { font-size: 11.5px; color: var(--muted); line-height: 1.45; }
+.cat-badge { font-size: 10px; border-radius: 999px; padding: 1px 7px; } .cat-badge.warn { background: rgba(226,185,59,.14); color: #E2B93B; }
+.cat-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; } .cat-stats .v { display: block; font-weight: 700; font-variant-numeric: tabular-nums; unicode-bidi: plaintext; } .cat-stats .k { font-size: 10px; color: var(--muted); }
+.cat-result.none { font-size: 11.5px; color: var(--muted-2); }
+.cat-actions { display: flex; gap: 6px; margin-top: auto; }
+/* --- כפתור ערכת נושא --- */
+.theme-toggle { background: transparent; border: 1px solid var(--line); color: var(--muted); border-radius: 6px; width: 30px; height: 28px; cursor: pointer; font-size: 14px; margin-inline-start: 6px; }
+.theme-toggle:hover { color: var(--text); border-color: var(--line-strong); }
+/* --- מצב ריצה --- */
+.run-btn.running { opacity: .75; cursor: progress; }
+/* --- מצב בהיר: אותם טוקנים, ערכים אחרים --- */
+html[data-theme="light"] {
+    --bg: #F4F6FA; --panel: #FFFFFF; --panel-2: #F7F8FB; --border: #D9DEE7;
+    --surface-0: #F4F6FA; --surface-1: #FFFFFF; --surface-2: #EEF1F6;
+    --line: #E1E5EC; --line-strong: #C9D0DB;
+    --text: #1A1F2B; --muted: #5B6675; --muted-2: #7A8494;
+    --blue: #1F5FBF; --blue-deep: #1A4FA3; --up: #138A5E; --down: #C8323F;
+}
+html[data-theme="light"] body { background: var(--bg); color: var(--text); }
+html[data-theme="light"] .topbar { background: #FFFFFF; }
+html[data-theme="light"] .workspace, html[data-theme="light"] .bottom-panel, html[data-theme="light"] .panel-body { background: var(--surface-0); }
+html[data-theme="light"] .tester-bar, html[data-theme="light"] .kpi, html[data-theme="light"] .cat-card, html[data-theme="light"] .param-group { box-shadow: 0 1px 2px rgba(16,24,40,.06); }
+html[data-theme="light"] .num-input, html[data-theme="light"] .settings-dropdown .Select-control, html[data-theme="light"] .dash-dropdown { background: #FFFFFF; color: var(--text); border-color: var(--line-strong); }
+html[data-theme="light"] .ptab, html[data-theme="light"] .rtab { color: var(--muted); } html[data-theme="light"] .ptab-sel, html[data-theme="light"] .rtab-sel { color: var(--blue); }
+html[data-theme="light"] .perf-table, html[data-theme="light"] .opt-table { background: #FFFFFF; }
+html[data-theme="light"] #chart-container, html[data-theme="light"] .chart-pane { background: #FFFFFF; }
+.lab-head { flex-wrap: wrap; row-gap: 6px; min-width: 0; }
+.lab-head .version-dd { max-width: 240px; }
+html[data-theme="light"] .lab-head, html[data-theme="light"] .panel-bar, html[data-theme="light"] .panel-tabs-parent { background: #FFFFFF; border-color: var(--line); }
+html[data-theme="light"] .lab-head .dash-dropdown, html[data-theme="light"] .lab-head .Select-control { background: #FFFFFF; color: var(--text); }
+html[data-theme="light"] .base-btn { border-color: var(--line-strong); color: var(--muted); }
+html[data-theme="light"] .chart-toolbar, html[data-theme="light"] #chart-toolbar { background: rgba(255,255,255,.9); border-color: var(--line); color: var(--text); }
+html[data-theme="light"] .equity-strip { background: #FFFFFF; }

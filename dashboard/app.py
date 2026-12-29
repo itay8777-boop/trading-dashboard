@@ -292,7 +292,7 @@ def _indicator_row(key: str, label: str, params: list[tuple[str, float]], has_se
         children.append(html.Button("⚙", id=f"ind-{key}-settings", className="indicator-settings-btn",
                                      title=f"{label} settings"))
     children += [
-        html.Button("Add", id=f"ind-{key}-add", className="indicator-add-btn"),
+        html.Button("הוסף", id=f"ind-{key}-add", className="indicator-add-btn"),
         html.Button("✕", id=f"ind-{key}-remove", className="indicator-remove-btn",
                     style={"display": "none"}, title=f"Remove {label}"),
     ]
@@ -323,15 +323,13 @@ def _strategy_inputs_section(code: str):
         if m_in and cur_section:
             section_of[m_in.group(1)] = cur_section
 
-    fields = []
-    last_section = None
+    groups: list[tuple[str | None, list]] = []     # (כותרת קבוצה, כרטיסים) לפי סדר ההופעה
     for item in inputs:
         name, value, type_name = item["name"], item["value"], item["type"]
         sec = section_of.get(name)
-        if sec and sec != last_section:
-            # כותרת קבוצה (למשל "יציאה (משותף לכל האסטרטגיות)") - שורה מלאה בגריד
-            fields.append(html.Div(sec, className="param-section", style={"gridColumn": "1 / -1", "flexBasis": "100%"}))
-            last_section = sec
+        if not groups or groups[-1][0] != sec:
+            groups.append((sec, []))
+        fields = groups[-1][1]
         en, he = lab.param_en(name), lab.param_he(name)
         label = [html.Span(en, className="ctl-en"), html.Span((he or "") + ("" if item["recognized"] else " · לא פעיל"), className="ctl-he")]
         field_id = {"type": "strategy-input", "name": name}
@@ -346,10 +344,18 @@ def _strategy_inputs_section(code: str):
                 step=1 if type_name == "int" else "any",
                 className="num-input tiny", debounce=True,
             )
-        fields.append(html.Div(className="settings-field param-field", title=name, children=[
+        fields.append(html.Div(className=("settings-field param-field" + (" is-bool" if type_name == "bool" else "")), title=name, children=[
             html.Div(label, className="ctl-label"), control,
         ]))
-    return html.Div(className="settings-grid", children=fields)
+    # הקבוצה הראשונה (הפרמטרים של האסטרטגיה עצמה) פתוחה; הקבוצות המשותפות מקופלות
+    out = []
+    for i, (sec, fields) in enumerate(groups):
+        title = sec or "פרמטרי האסטרטגיה"
+        out.append(html.Details(open=(i == 0), className="param-group", children=[
+            html.Summary([html.Span(title, className="param-group-title"), html.Span(f"{len(fields)}", className="param-group-count")]),
+            html.Div(className="settings-grid", children=fields),
+        ]))
+    return html.Div(out, className="param-groups")
 
 
 def _fmt_money(v: float) -> str:
@@ -358,48 +364,60 @@ def _fmt_money(v: float) -> str:
 
 
 def _catalog_children():
-    """כרטיס לכל אסטרטגיה מובנית: שם, הסבר, פרמטרים, תוצאה אחרונה (אם רצה
-    בסשן הזה) וכפתורי טעינה/הרצה."""
+    """לשונית "אסטרטגיות": כרטיסים בשלוש קבוצות (שלנו, של איתי, גרסאות שמורות) עם
+    התוצאה האחרונה, פסק דין, וכפתורי טעינה/הרצה."""
     by_engine = _RESULTS.get("by_engine", {})
-    cards = []
-    for key, eng in lab.ENGINES.items():
+    def card(key, eng):
         last = by_engine.get(key)
         if last:
             st = last["stats"]
-            cls = "cat-result pos" if st["net"] > 0 else "cat-result neg"
-            result = html.Div(className=cls, children=[
+            result = html.Div(className=("cat-result pos" if st["net"] > 0 else "cat-result neg"), children=[
                 html.Div(f"ריצה אחרונה · {last['symbol']} {last['timeframe']} · {last['at']}", className="cat-result-when"),
                 html.Div(className="cat-stats", children=[
                     html.Div([html.Span(_fmt_money(st["net"]), className="v"), html.Span("רווח נקי", className="k")]),
                     html.Div([html.Span(str(st["trades"]), className="v"), html.Span("עסקאות", className="k")]),
-                    html.Div([html.Span(f"{st['win_rate']:.0f}%", className="v"), html.Span("זכייה", className="k")]),
-                    html.Div([html.Span(f"{st['pf']:.2f}", className="v"), html.Span("Profit Factor", className="k")]),
-                    html.Div([html.Span(f"{st['max_dd_pct']:.1f}%", className="v"), html.Span("Drawdown", className="k")]),
+                    html.Div([html.Span(f"{st['pf']:.2f}", className="v"), html.Span("PF", className="k")]),
+                    html.Div([html.Span(f"{st['max_dd_pct']:.1f}%", className="v"), html.Span("ירידה", className="k")]),
                 ]),
             ])
         else:
-            result = html.Div("עדיין לא הורץ בסשן הזה", className="cat-result none")
-        chips = [html.Span([html.Span(lab.param_en(n), className="chip-k"), html.Span(lab.fmt_value(d), className="chip-v")],
-                          className="chip", title=f"{lab.param_he(n)} ({n})") for n, _p, _c, d in eng["params"]]
-        cards.append(html.Div(className="cat-card", children=[
-            html.Div(eng["title"], className="cat-title"),
+            result = html.Div("עדיין לא הורץ", className="cat-result none")
+        v = (last or {}).get("verdict"); pill, tip = _verdict_pill(v) if v else ("", "")
+        badge = html.Span("מילוי עצמי, לא מאומת", className="cat-badge warn", title="המנוע הזה לא עובר דרך הסימולטור המשותף") if not eng.get("shared_exec") and key != "sma_cross" else None
+        return html.Div(className="cat-card", children=[
+            html.Div(className="cat-head", children=[html.Div(eng["title"], className="cat-title"), html.Span(pill, title=tip), badge]),
             html.Div(eng["desc"], className="cat-desc"),
-            html.Div(chips, className="cat-chips"),
             result,
             html.Div(className="cat-actions", children=[
-                html.Button("טען לעורך", id={"type": "catalog-load", "key": key},
-                            n_clicks=0, className="cat-btn"),
-                html.Button("טען והרץ", id={"type": "catalog-run", "key": key},
-                            n_clicks=0, className="cat-btn primary"),
+                html.Button("טען", id={"type": "catalog-load", "key": key}, n_clicks=0, className="cat-btn"),
+                html.Button("טען והרץ", id={"type": "catalog-run", "key": key}, n_clicks=0, className="cat-btn primary"),
+            ]),
+        ])
+    ours = [card(k, e) for k, e in lab.ENGINES.items() if "(איתי)" not in e["title"]]
+    his = [card(k, e) for k, e in lab.ENGINES.items() if "(איתי)" in e["title"]]
+    saved = []
+    with _STRATEGIES_LOCK:
+        _versions = [x for x in _load_strategies() if x.get("name") not in _BUILTIN_STRATEGY_NAMES]
+    for vdef in _versions:
+        st = vdef.get("settings") or {}
+        key = lab.engine_key_for_code(vdef.get("code", ""))
+        saved.append(html.Div(className="cat-card saved", children=[
+            html.Div(className="cat-head", children=[html.Div(vdef["name"], className="cat-title")]),
+            html.Div(f"{lab.ENGINES[key]['title']} · " + " · ".join(x for x in (st.get("timeframe"), st.get("saved_at")) if x), className="cat-desc"),
+            html.Div(className="cat-actions", children=[
+                html.Button("טען גרסה", id={"type": "catalog-version", "name": vdef["name"]}, n_clicks=0, className="cat-btn primary"),
             ]),
         ]))
+    def section(title, cards, sub=None):
+        return html.Div(className="cat-section", children=[
+            html.Div(className="cat-section-head", children=[html.Span(title, className="cat-section-title"), html.Span(f"{len(cards)}", className="param-group-count"), html.Span(sub or "", className="pane-sub")]),
+            html.Div(cards, className="cat-grid") if cards else html.Div("אין עדיין", className="settings-hint"),
+        ])
     return [
-        html.Div(className="pane-head", children=[
-            html.Div("ספריית האסטרטגיות", className="pane-title"),
-            html.Div("בחר אסטרטגיה. \"טען והרץ\" מריץ אותה מיד על הסימבול והטיים-פריים שנבחרו למעלה; "
-                     "\"טען לעורך\" פותח אותה לעריכה.", className="pane-sub"),
-        ]),
-        html.Div(className="cat-grid", children=cards),
+        html.Div("לחיצה על \"טען\" פותחת את האסטרטגיה בלשונית בדיקה עם הפרמטרים שלה. \"טען והרץ\" גם מריץ על הטיים-פריים הנוכחי.", className="pane-sub cat-intro"),
+        section("גרסאות שמורות", saved, "ערכים שנשמרו בשם, כולל טיים-פריים והגדרות"),
+        section("אסטרטגיות של אריאל", ours, "רצות דרך הסימולטור המשותף עם מילוי ריאלי"),
+        section("אסטרטגיות של איתי", his, "מילוי לפי הקוד של כל מנוע"),
     ]
 
 
@@ -504,7 +522,7 @@ def build_layout() -> html.Div:
             html.Div(className="indicators-wrap", children=[
                 html.Button(id="indicators-btn", className="indicators-btn", children=[
                     _ic_chart_svg(),
-                    html.Span("Indicators", className="indicators-btn-label"),
+                    html.Span("אינדיקטורים", className="indicators-btn-label"),
                     html.Span("▾", className="indicators-btn-caret"),
                 ]),
                 html.Div(id="indicators-menu", className="indicators-menu",
@@ -521,6 +539,7 @@ def build_layout() -> html.Div:
             ]),
             html.Div(className="sep"),
             dcc.Loading(html.Div(id="status", className="status"), type="dot", color="#2962FF"),
+            html.Button("☾", id="theme-toggle", className="theme-toggle", title="מצב בהיר / כהה", n_clicks=0),
         ]),
 
         html.Div(id="workspace", className="workspace", children=[
@@ -532,7 +551,6 @@ def build_layout() -> html.Div:
                 html.Span(id="lab-head-result", className="lab-head-result"),
                 html.Span(id="lab-verdict", className="lab-verdict", title=""),
                 html.Button("קבע כבסיס", id="base-set-btn", n_clicks=0, className="base-btn", title="הריצה הנוכחית תהיה נקודת הייחוס; כל ריצה הבאה תוצג לעומתה"),
-                html.Span(id="lab-delta", className="lab-delta"),
                 dcc.Dropdown(id="version-select", className="settings-dropdown version-dd", clearable=True, searchable=False,
                              placeholder="גרסאות שמורות", options=[]),
                 html.Button("✕", id="ver-del-btn", n_clicks=0, className="cat-btn ver-del", title="מחיקת הגרסה השמורה שנבחרה", style={"display": "none"}),
@@ -540,6 +558,8 @@ def build_layout() -> html.Div:
                 html.Div(className="panel-bar", children=[
                     dcc.Tabs(id="panel-tabs", value="tester", className="panel-tabs", persistence=True,
                              parent_className="panel-tabs-parent", children=[
+                                 dcc.Tab(label="אסטרטגיות", value="catalog",
+                                         className="ptab", selected_className="ptab-sel"),
                                  dcc.Tab(label="בדיקה", value="tester",
                                          className="ptab", selected_className="ptab-sel"),
                                  dcc.Tab(label="עמידות", value="optimize",
@@ -571,20 +591,27 @@ def build_layout() -> html.Div:
                                 html.Div(className="wb-head", children=[
                                     html.Div(id="wb-title", className="wb-title"),
                                     html.Div(id="run-label", className="run-label"),
+                                    html.Div(id="lab-delta", className="summary-strip"),
                                     html.Span(id="engine-key", style={"display": "none"}),
                                 ]),
                                 html.Div(className="wb-actions", children=[
-                                    html.Span("טווח הבדיקה", className="ctl-label"),
+                                    html.Span("טווח", className="ctl-label"),
                                     dcc.Dropdown(id="bt-range", className="settings-dropdown bt-range-dd", persistence=True,
                                                  options=[{"label": l, "value": k} for k, l in lab.RANGE_OPTIONS],
                                                  value="all", clearable=False, searchable=False),
+                                    html.Button("▶  הרץ בדיקה", id="tester-run-btn", n_clicks=0, className="run-btn",
+                                                title="הרצת האסטרטגיה עם הפרמטרים שלמטה (או Enter בכל שדה)"),
+                                ]),
+                            ]),
+                            html.Details(className="wb-more", children=[
+                                html.Summary("עוד אפשרויות: שמירת גרסה · הרצה אוטומטית · ריבוי טיים-פריימים"),
+                                html.Div(className="wb-more-row", children=[
                                     html.Div(className="multi-tf-wrap", children=[
+                                        html.Span("הרץ על:", className="ctl-label"),
                                         dcc.Checklist(id="tf-multi", options=[{"label": t, "value": t} for t in ("1m", "5m", "15m", "30m", "1h")],
                                                       value=[], inline=True, className="tf-multi", persistence=True),
                                         html.Button("הרץ על כולם", id="multi-run-btn", n_clicks=0, className="run-btn secondary", title="מריץ את האסטרטגיה עם הערכים הנוכחיים על כל הטיים-פריימים המסומנים"),
                                     ]),
-                                    html.Button("▶  הרץ בדיקה", id="tester-run-btn", n_clicks=0, className="run-btn",
-                                                title="הרצת האסטרטגיה שבעורך עם הפרמטרים שלמטה"),
                                     html.Div(className="ver-save", children=[
                                         dcc.Input(id="ver-name", type="text", placeholder="שם לגרסה, למשל: וויקוף שמרני", className="num-input ver-input", debounce=True),
                                         html.Button("שמור גרסה", id="ver-save-btn", n_clicks=0, className="cat-btn", title="שומר את האסטרטגיה עם הערכים שהזנת, בשם שתבחר"),
@@ -671,8 +698,7 @@ def build_layout() -> html.Div:
                                  ]),
                     ]),
                     html.Div(id="more-pane", style={"display": "none"}, className="rtl-pane", children=[
-                        dcc.Tabs(id="more-tabs", value="catalog", className="result-tabs", children=[
-                            dcc.Tab(label="ספריית אסטרטגיות", value="catalog", className="rtab", selected_className="rtab-sel"),
+                        dcc.Tabs(id="more-tabs", value="editor", className="result-tabs", children=[
                             dcc.Tab(label="קוד", value="editor", className="rtab", selected_className="rtab-sel"),
                             dcc.Tab(label="הגדרות חשבון", value="settings", className="rtab", selected_className="rtab-sel"),
                             dcc.Tab(label="ביקורת נתונים", value="audit", className="rtab", selected_className="rtab-sel"),
@@ -1921,7 +1947,7 @@ def switch_panel_tab(tab, more):
         show if tab == "tester" else hide,
         show if (in_more and more == "editor") else hide,
         show if (in_more and more == "settings") else hide,
-        show if (in_more and more == "catalog") else hide,
+        show if tab == "catalog" else hide,
         show if tab == "optimize" else hide,
         show if tab == "history" else hide,
         show if tab == "paper" else hide,
@@ -1988,7 +2014,7 @@ def _filter_trades_by_period(trades: pd.DataFrame, period: str,
 def _key_stats_body(stats, cash: float, period: str, custom_from, custom_to):
     """כרטיסי ה-KPI בראש התוצאות (results.kpi_tiles). פילטר התקופה הישן בוטל -
     הטווח נבחר לפני הריצה בסרגל העבודה."""
-    return results.kpi_tiles(stats, cash)
+    return results.kpi_tiles(stats, cash, baseline=_RESULTS.get("baseline"))
 
 
 # ---------------------------------------------------------------- run inputs: log + banner + dropped-inputs warning
@@ -2226,6 +2252,7 @@ def run_or_switch(_window_data, result_tab, _prev_n, _next_n, period, custom_fro
         _RESULTS["last_label"] = (f"ריצה #{rec['id']} · {rec['title']} · {symbol} {timeframe} · "
                                   f"{range_label} · {len(df_backtest):,} נרות · {rec['at']}")
         _RESULTS.setdefault("by_engine", {})[builtin_key] = {
+            "verdict": (_RESULTS.get("last_summary") or {}).get("verdict"),
             "symbol": symbol, "timeframe": timeframe, "at": pd.Timestamp.now().strftime("%d/%m %H:%M"),
             "stats": lab.quick_stats(stats, cash), "params": dict(strategy_overrides),
         }
@@ -2453,6 +2480,18 @@ def apply_optimized(n_clicks_list, store, code):
 
 
 @callback(
+    Output("version-select", "value", allow_duplicate=True),
+    Input({"type": "catalog-version", "name": ALL}, "n_clicks"),
+    prevent_initial_call=True,
+)
+def catalog_version(n_clicks_list):
+    trig = callback_context.triggered_id
+    if not isinstance(trig, dict) or not any(n for n in n_clicks_list if n):
+        return no_update
+    return trig.get("name")
+
+
+@callback(
     Output("code-input", "value", allow_duplicate=True),
     Output("panel-tabs", "value", allow_duplicate=True),
     Output("run-btn", "n_clicks", allow_duplicate=True),
@@ -2472,7 +2511,7 @@ def catalog_action(load_clicks, run_clicks, run_n):
     if trig.get("type") == "catalog-run":
         # העלאת n_clicks של "Add to chart" מפעילה את אותה שרשרת בדיוק כמו לחיצה ידנית
         return code, "tester", (run_n or 0) + 1
-    return code, "editor", no_update
+    return code, "tester", no_update
 
 
 @callback(
@@ -2843,17 +2882,27 @@ def _verdict_pill(v: dict | None):
 
 
 def _delta_line():
+    """רצועת סיכום מתחת לשם האסטרטגיה: רווח, PF, ירידה, עסקאות, יחס, ולכל אחד ההפרש מהבסיס."""
     cur, base = _RESULTS.get("last_summary"), _RESULTS.get("baseline")
-    if not cur or not base:
-        return ""
-    def d(a, b, money=False, pct=False):
-        if a is None or b is None or not np.isfinite(a) or not np.isfinite(b):
-            return "—"
-        diff = a - b
-        txt = (_fmt_money(diff) if money else f"{diff:+.2f}")
-        return html.Span(txt, className=("pos" if diff > 0 else "neg" if diff < 0 else "muted"))
-    return html.Span(["לעומת הבסיס: ", d(cur["net"], base["net"], money=True), " · יחס רווח/ירידה ", d(cur.get("ratio"), base.get("ratio")),
-                      " · PF ", d(cur["pf"], base["pf"]), html.Span(f"  (בסיס: {base['net']:,.0f}$ · {base['timeframe']})", className="muted")])
+    if not cur:
+        return html.Div("עדיין לא הורץ. בחר אסטרטגיה למעלה, כוון פרמטרים ולחץ \"הרץ בדיקה\" (או Enter בכל שדה).", className="summary-empty")
+    def chip(label, value_txt, cls, a=None, b=None, money=False):
+        delta = None
+        if base and a is not None and b is not None and np.isfinite(a) and np.isfinite(b) and a != b:
+            diff = a - b
+            delta = html.Span(("▲ " if diff > 0 else "▼ ") + (_fmt_money(abs(diff)) if money else f"{abs(diff):.2f}"),
+                              className="chip-delta " + ("pos" if diff > 0 else "neg"))
+        return html.Div(className=f"sum-chip {cls}", children=[html.Span(label, className="sum-k"), html.Span(value_txt, className="sum-v"), delta])
+    ratio = cur.get("ratio"); dd = cur.get("max_dd", 0.0)
+    chips = [
+        chip("רווח נקי", _fmt_money(cur["net"]), "pos" if cur["net"] > 0 else "neg", cur["net"], base and base.get("net"), money=True),
+        chip("PF", f"{cur['pf']:.2f}", "pos" if cur["pf"] > 1 else "neg", cur["pf"], base and base.get("pf")),
+        chip("ירידה מקס'", _fmt_money(dd), "neg" if dd < 0 else "neu", dd, base and base.get("max_dd"), money=True),
+        chip("רווח/ירידה", (f"{ratio:.1f}" if ratio is not None and np.isfinite(ratio) else "—"), "neu", ratio, base and base.get("ratio")),
+        chip("עסקאות", f"{cur['trades']:,}", "neu"),
+    ]
+    tail = html.Span((f"בסיס: {base['net']:,.0f}$ · {base['timeframe']}" if base else "לחץ \"קבע כבסיס\" כדי להשוות כל שינוי לריצה הזו"), className="sum-base")
+    return html.Div(chips + [tail], className="summary-strip-inner")
 
 
 @callback(Output("lab-head-result", "children"), Output("strategy-select", "options"),
@@ -2873,7 +2922,7 @@ def refresh_lab_head(_stats, code, _base_clicks):
     key = lab.engine_key_for_code(code)
     last = by.get(key)
     if not last:
-        return "עדיין לא הורץ", opts, pill, tip, _delta_line()
+        return html.Span("עדיין לא הורץ", className="muted"), opts, pill, tip, _delta_line()
     st = last["stats"]
     return html.Span([html.Span(_fmt_money(st["net"]), className=("pos" if st["net"] > 0 else "neg")),
                       html.Span(f" · {st['trades']} עסקאות · PF {st['pf']:.2f}", className="muted")]), opts, pill, tip, _delta_line()

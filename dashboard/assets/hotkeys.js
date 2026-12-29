@@ -46,3 +46,26 @@
         if (lbl) { mo.observe(lbl, {childList: true, characterData: true, subtree: true}); clearInterval(arm); }
     }, 500);
 })();
+
+
+/* מצב ריצה: הכפתור "הרץ בדיקה" מציג זמן שחלף כל עוד run-btn מושבת */
+(function () {
+    var timer = null, t0 = 0;
+    function tick() {
+        var btn = document.getElementById("tester-run-btn"); if (!btn) return;
+        var s = Math.floor((Date.now() - t0) / 1000);
+        btn.textContent = "מריץ… " + (s < 60 ? s + " שנ'" : Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"));
+    }
+    function sync() {
+        var src = document.getElementById("run-btn"), btn = document.getElementById("tester-run-btn");
+        if (!src || !btn) return;
+        if (src.disabled && !timer) { t0 = Date.now(); btn.disabled = true; btn.classList.add("running"); tick(); timer = setInterval(tick, 1000); }
+        else if (!src.disabled && timer) { clearInterval(timer); timer = null; btn.disabled = false; btn.classList.remove("running"); btn.textContent = "\u25b6  הרץ בדיקה"; }
+    }
+    var arm = setInterval(function () {
+        var src = document.getElementById("run-btn");
+        if (!src) return;
+        clearInterval(arm);
+        new MutationObserver(sync).observe(src, {attributes: true, attributeFilter: ["disabled"]});
+    }, 500);
+})();

@@ -97,10 +97,20 @@ def _dur_text(minutes: float | None) -> str:
 
 
 # ------------------------------------------------------------------ KPI
-def kpi_tiles(stats: dict, cash: float, bh_pct: float | None = None) -> html.Div:
+def kpi_tiles(stats: dict, cash: float, bh_pct: float | None = None, baseline: dict | None = None) -> html.Div:
     tr = stats["_trades"]
     m = metrics(tr, cash)
     bh = bh_pct if bh_pct is not None else float(stats.get("Buy & Hold Return [%]", 0.0))
+    base = baseline or {}
+    def delta(cur, key, money=False):
+        b = base.get(key)
+        if b is None or cur is None or not np.isfinite(cur) or not np.isfinite(b) or cur == b:
+            return None
+        diff = cur - b
+        return html.Span(("▲ " if diff > 0 else "▼ ") + (money_fn(abs(diff)) if money else f"{abs(diff):.2f}"), className="kpi-delta " + ("pos" if diff > 0 else "neg"))
+    money_fn = money
+    deltas = {"רווח נקי": delta(m["net"], "net", True), "Profit Factor": delta(m["pf"], "pf"), "Drawdown מקסימלי": delta(m["max_dd"], "max_dd", True),
+              "עסקאות": delta(float(m["n"]), "trades")}
     tiles = [
         ("רווח נקי", money(m["net"]), _cls(m["net"]), pct(m["ret"])),
         ("עסקאות", num(m["n"], 0), "neu", f"{m['wins']} רווח · {m['losses']} הפסד"),
@@ -114,7 +124,7 @@ def kpi_tiles(stats: dict, cash: float, bh_pct: float | None = None) -> html.Div
     grid = html.Div(className="kpi-grid", children=[
         html.Div(className=f"kpi {cls}", children=[
             html.Div(label, className="kpi-label"),
-            html.Div(value, className="kpi-value"),
+            html.Div([value, deltas.get(label)], className="kpi-value-row"),
             html.Div(sub, className="kpi-sub"),
         ]) for label, value, cls, sub in tiles
     ])

@@ -2970,12 +2970,12 @@ def to_markers(trades: pd.DataFrame, epoch_fn) -> list[dict]:
                 entry_text = label
         points.append({
             "time": int(entry_epoch[i]), "price": float(entry_price_arr[i]),
-            "color": ENTRY_COLOR, "dir": "up" if is_long else "down",
+            "color": ("#1FBF8F" if is_long else "#F0475A"), "dir": "up" if is_long else "down",
             "text": entry_text,
         })
         points.append({
             "time": int(exit_epoch[i]), "price": float(exit_price_arr[i]),
-            "color": EXIT_COLOR, "dir": "down" if is_long else "up",
+            "color": "#C8CDD6", "dir": "down" if is_long else "up",
             "text": str(exit_reason_arr[i]) if has_exit_reason else "exit",
         })
 
