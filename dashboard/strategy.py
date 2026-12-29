@@ -82,6 +82,7 @@ RECOGNIZED_STRATEGY_INPUTS = {
     "BE_R": "be_r", "TRAIL_R": "trail_r", "MIN_RANGE_ATR": "min_range_atr", "MAX_RANGE_ATR": "max_range_atr",
     "MIN_RANGE_PCT": "min_range_pct", "MAX_RANGE_PCT": "max_range_pct", "ALLOW_LONG": "allow_long",
     "TIME_STOP_BARS": "time_stop_bars", "EXIT_TIME": "exit_time", "SESSION_START": "session_start", "SESSION_END": "session_end",
+    "PREV_DAY_MODE": "prev_day_mode", "MIN_BRK_VOL": "min_brk_vol", "MIN_VWAP_DIST_ATR": "min_vwap_dist_atr",
     # fib_golden (run_fib_golden_backtest)
     "SWING_BARS": "swing_bars",
     "MIN_LEG_PTS": "min_leg_pts",
@@ -1371,6 +1372,12 @@ MAX_RANGE_ATR = 0      # input
 # Range filter as % of price (0 = off). Takes precedence over the ATR and point filters.
 MIN_RANGE_PCT = 0      # input
 MAX_RANGE_PCT = 0      # input
+# Day-context filters: PREV_DAY_MODE 0 = off, 1 = only trade AGAINST yesterday's direction, 2 = only with it.
+# MIN_BRK_VOL = breakout bar volume / 20-bar average must be at least this (0 = off).
+PREV_DAY_MODE = 0      # input
+MIN_BRK_VOL = 0        # input
+# MIN_VWAP_DIST_ATR = breakout close must be at least this many ATR(14) away from the session VWAP, in the trade direction (0 = off)
+MIN_VWAP_DIST_ATR = 0  # input
 """
 
 
@@ -1387,6 +1394,7 @@ def run_orb_backtest(df: pd.DataFrame, *, cash: float = 100_000.0, size: float =
                      be_r: float = 0.0, trail_r: float = 0.0,
                      min_range_atr: float = 0.0, max_range_atr: float = 0.0,
                      min_range_pct: float = 0.0, max_range_pct: float = 0.0, allow_long: bool = True,
+                     prev_day_mode: int = 0, min_brk_vol: float = 0.0, min_vwap_dist_atr: float = 0.0,
                          exit_slippage_ticks: float | None = None, fill_mode: str = "realistic",
                              exec_opts: dict | None = None) -> dict:
     if df is None or len(df) < 50:
@@ -1430,6 +1438,29 @@ def run_orb_backtest(df: pd.DataFrame, *, cash: float = 100_000.0, size: float =
         & np.isfinite(or_high) & size_ok
     long_sig = window & (close > or_high + float(buffer_pts)) if allow_long else np.zeros(n, dtype=bool)
     short_sig = window & (close < or_low - float(buffer_pts)) if allow_short else np.zeros(n, dtype=bool)
+    if int(prev_day_mode) in (1, 2):
+        # כיוון היום הקודם (סגירה מול סגירה, ידוע בתחילת היום): 1 = רק נגד כיוון אתמול, 2 = רק איתו
+        d_close = pd.Series(close).groupby(day_codes).last()
+        prev_up = (d_close.diff() > 0).shift(1)          # האם אתמול היה יום עולה
+        pu = prev_up.to_numpy()[day_codes]
+        known = ~pd.isna(pu); pu = pu.astype(bool)
+        if int(prev_day_mode) == 1:
+            long_sig &= known & ~pu; short_sig &= known & pu
+        else:
+            long_sig &= known & pu; short_sig &= known & ~pu
+    if float(min_brk_vol) > 0 and "Volume" in df:
+        # נפח נר הפריצה ביחס לממוצע 20 הנרות שלפניו
+        vol = df["Volume"].to_numpy(dtype=float)
+        vavg = pd.Series(vol).shift(1).rolling(20).mean().to_numpy()
+        ratio = vol / np.where(np.isfinite(vavg) & (vavg > 0), vavg, np.nan)
+        ok_vol = np.isfinite(ratio) & (ratio >= float(min_brk_vol))
+        long_sig &= ok_vol; short_sig &= ok_vol
+    if float(min_vwap_dist_atr) > 0:
+        # הפריצה חייבת להיות רחוקה מה-VWAP של הסשן בכיוון העסקה (ביחידות ATR של 14 נרות): יום מגמה, לא רעש סביב הממוצע
+        vwap = session_vwap(df); atr14 = _atr(high, low, close, 14)
+        dist = (close - vwap) / np.where(np.isfinite(atr14) & (atr14 > 0), atr14, np.nan)
+        long_sig &= np.isfinite(dist) & (dist >= float(min_vwap_dist_atr))
+        short_sig &= np.isfinite(dist) & (-dist >= float(min_vwap_dist_atr))
     if int(regime_ma) > 0:
         # פילטר משטר יומי: לונג רק מעל ממוצע יומי עולה, שורט רק מתחת לממוצע יורד
         rg = _daily_regime(df.index, close, high, low, int(regime_ma), int(regime_slope))

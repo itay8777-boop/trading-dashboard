@@ -131,7 +131,8 @@ ENGINES: dict[str, dict] = {
                    ("ALLOW_LONG", "allow_long", _B, True), ("REGIME_MA", "regime_ma", _I, 0), ("REGIME_SLOPE", "regime_slope", _I, 10), ("REGIME_MODE", "regime_mode", _I, 1),
                    ("BE_R", "be_r", _F, 0.0), ("TRAIL_R", "trail_r", _F, 0.0),
                    ("MIN_RANGE_ATR", "min_range_atr", _F, 0.0), ("MAX_RANGE_ATR", "max_range_atr", _F, 0.0),
-                   ("MIN_RANGE_PCT", "min_range_pct", _F, 0.0), ("MAX_RANGE_PCT", "max_range_pct", _F, 0.0)],
+                   ("MIN_RANGE_PCT", "min_range_pct", _F, 0.0), ("MAX_RANGE_PCT", "max_range_pct", _F, 0.0),
+                   ("PREV_DAY_MODE", "prev_day_mode", _I, 0), ("MIN_BRK_VOL", "min_brk_vol", _F, 0.0), ("MIN_VWAP_DIST_ATR", "min_vwap_dist_atr", _F, 0.0)],
         "runner": S.run_orb_backtest,
     },
     "ma_pullback": {
@@ -565,6 +566,8 @@ LABELS: dict[str, tuple[str, str]] = {
     "STOP_ATR": ("Stop Below Low (ATR)", "סטופ מתחת לשפל הנגיעה"), "MAX_BARS": ("Time Exit (bars)", "יציאה אחרי נרות"),
     "MIN_RANGE_PCT": ("Min Range (% of price)", "טווח מינימלי באחוז מהמחיר, 0 = כבוי"), "MAX_RANGE_PCT": ("Max Range (% of price)", "טווח מקסימלי באחוז מהמחיר"),
     "ALLOW_LONG": ("Allow Long", "לאפשר לונג"),
+    "MIN_VWAP_DIST_ATR": ("Min Distance from VWAP (ATR)", "מרחק הפריצה מה-VWAP בכיוון העסקה, 0 = כבוי"),
+    "PREV_DAY_MODE": ("Prev-Day Filter", "0 כבוי, 1 רק נגד כיוון אתמול, 2 רק איתו"), "MIN_BRK_VOL": ("Breakout Volume (x avg)", "נפח נר הפריצה ביחס לממוצע, 0 = כבוי"),
     "TIME_STOP_BARS": ("Time Stop (bars)", "יציאה אחרי N נרות, 0 = כבוי"), "EXIT_TIME": ("Exit Time (HHMM)", "יציאה כפויה בשעה, ניו-יורק, 0 = כבוי"),
     "SESSION_START": ("Session Start (HHMM)", "כניסות רק משעה, 0 = כבוי"), "SESSION_END": ("Session End (HHMM)", "כניסות רק עד שעה, 0 = כבוי"),
     "MIN_STREAK": ("Min Streak", "אורך רצף מינימלי"), "BODY_RATIO": ("Body Ratio", "יחס גוף לטווח"), "STOP_BUFFER_TICKS": ("Stop Buffer (ticks)", "מרווח סטופ בטיקים"),
