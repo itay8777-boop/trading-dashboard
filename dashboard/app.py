@@ -73,7 +73,22 @@ LIVE_INTERVAL_MS = 200
 # הנרות נשמרים בצד השרת ולא ב-dcc.Store: כמה אלפי נרות הם מאות KB של JSON שהיו
 # נוסעים לדפדפן ובחזרה בכל הרצה. ההנחה היא תהליך יחיד — מספיק לשימוש מקומי.
 _FRAMES: dict[tuple[str, str], object] = {}
-_RESULTS: dict[str, object] = {}
+_GLOBAL_RESULTS: dict[str, object] = {}
+_SESSIONS: dict[str, dict] = {}
+
+
+def _R() -> dict:
+    """מצב התוצאות של הדפדפן הנוכחי. המזהה מגיע בעוגייה sl_sid (assets/session.js);
+    מחוץ להקשר של בקשה (בניית ה-layout, threads) - מילון גלובלי."""
+    try:
+        sid = flask.request.cookies.get("sl_sid") if flask.has_request_context() else None
+    except Exception:
+        sid = None
+    if not sid:
+        return _GLOBAL_RESULTS
+    if len(_SESSIONS) > 50 and sid not in _SESSIONS:
+        _SESSIONS.pop(next(iter(_SESSIONS)))
+    return _SESSIONS.setdefault(sid, {})
 
 # מטמון ל-vwap.compute_vwap על *כל* ההיסטוריה (ראו /api/vwap) - בלעדיו כל בקשה
 # (וה-polling ב-indicators.js שולח אחת חדשה בכל שינוי טווח-נראה, כלומר כמעט בכל
@@ -157,7 +172,7 @@ PERIOD_LABELS = {
 _PERIOD_DAYS = {"7d": 7, "30d": 30, "90d": 90, "365d": 365}
 
 # ספריית אסטרטגיות שמורות של Pine Editor - קובץ JSON מקומי ולא זיכרון-תהליך
-# (כמו _FRAMES/_RESULTS), כדי שהאסטרטגיות ישרדו גם הפעלה מחדש של השרת, בדיוק
+# (כמו _FRAMES/_R()), כדי שהאסטרטגיות ישרדו גם הפעלה מחדש של השרת, בדיוק
 # כמו ה-"My Scripts" של TradingView. assets/strategy_library.js קורא/כותב
 # דרך /api/strategies* למטה; אין כאן dcc.Store/callback של Dash בכלל - הלשונית
 # "Pine Editor" (code-input) והגדרות (Settings) מתעדכנות ישירות מה-JS דרך
@@ -331,7 +346,8 @@ def _strategy_inputs_section(code: str):
             groups.append((sec, []))
         fields = groups[-1][1]
         en, he = lab.param_en(name), lab.param_he(name)
-        label = [html.Span(en, className="ctl-en"), html.Span((he or "") + ("" if item["recognized"] else " · לא פעיל"), className="ctl-he")]
+        label = [html.Span([en, html.Span("?", className="help-q", title=lab.PARAM_HELP.get(name, he or name))], className="ctl-en"),
+                 html.Span((he or "") + ("" if item["recognized"] else " · לא פעיל"), className="ctl-he")]
         field_id = {"type": "strategy-input", "name": name}
         if type_name == "bool":
             control = dcc.Checklist(
@@ -344,9 +360,10 @@ def _strategy_inputs_section(code: str):
                 step=1 if type_name == "int" else "any",
                 className="num-input tiny", debounce=True,
             )
-        fields.append(html.Div(className=("settings-field param-field" + (" is-bool" if type_name == "bool" else "")), title=name, children=[
-            html.Div(label, className="ctl-label"), control,
-        ]))
+        fields.append(html.Div(className=("settings-field param-field" + (" is-bool" if type_name == "bool" else "")), title=name,
+                               **{"data-orig": str(value).lower() if type_name == "bool" else f"{value:g}"},
+                               children=[html.Div(label, className="ctl-label"), control,
+                                         html.Button("↺", className="param-reset", title="חזרה לערך שנטען", **{"data-name": name})]))
     # הקבוצה הראשונה (הפרמטרים של האסטרטגיה עצמה) פתוחה; הקבוצות המשותפות מקופלות
     out = []
     for i, (sec, fields) in enumerate(groups):
@@ -366,7 +383,7 @@ def _fmt_money(v: float) -> str:
 def _catalog_children():
     """לשונית "אסטרטגיות": כרטיסים בשלוש קבוצות (שלנו, של איתי, גרסאות שמורות) עם
     התוצאה האחרונה, פסק דין, וכפתורי טעינה/הרצה."""
-    by_engine = _RESULTS.get("by_engine", {})
+    by_engine = _R().get("by_engine", {})
     def card(key, eng):
         last = by_engine.get(key)
         if last:
@@ -398,12 +415,16 @@ def _catalog_children():
     saved = []
     with _STRATEGIES_LOCK:
         _versions = [x for x in _load_strategies() if x.get("name") not in _BUILTIN_STRATEGY_NAMES]
+    _versions.sort(key=lambda x: (not bool((x.get("settings") or {}).get("favorite")), (x.get("name") or "").lower()))
     for vdef in _versions:
         st = vdef.get("settings") or {}
         key = lab.engine_key_for_code(vdef.get("code", ""))
-        saved.append(html.Div(className="cat-card saved", children=[
-            html.Div(className="cat-head", children=[html.Div(vdef["name"], className="cat-title")]),
-            html.Div(f"{lab.ENGINES[key]['title']} · " + " · ".join(x for x in (st.get("timeframe"), st.get("saved_at")) if x), className="cat-desc"),
+        fav = bool(st.get("favorite"))
+        saved.append(html.Div(className="cat-card saved" + (" fav" if fav else ""), children=[
+            html.Div(className="cat-head", children=[html.Button("★" if fav else "☆", id={"type": "ver-fav", "name": vdef["name"]}, n_clicks=0, className="fav-btn", title="מועדף: ראשון ברשימות"),
+                                                     html.Div(vdef["name"], className="cat-title")]),
+            html.Div(f"{lab.ENGINES[key]['title']} · " + " · ".join(x for x in (st.get("timeframe"), st.get("saved_at"), st.get("saved_by")) if x), className="cat-desc"),
+            html.Div(st.get("note"), className="cat-note") if st.get("note") else None,
             html.Div(className="cat-actions", children=[
                 html.Button("טען גרסה", id={"type": "catalog-version", "name": vdef["name"]}, n_clicks=0, className="cat-btn primary"),
             ]),
@@ -489,7 +510,8 @@ def _optimizer_children():
 
 def build_layout() -> html.Div:
     return html.Div([
-        dcc.Store(id="tf-store", data=DEFAULT_TF),
+        dcc.Store(id="tf-store", data=DEFAULT_TF, storage_type="local"),
+        dcc.Store(id="pending-run"),
         dcc.Store(id="chart-store"),
         dcc.Store(id="chart-sink"),
         dcc.Store(id="live-store"),
@@ -549,6 +571,7 @@ def build_layout() -> html.Div:
                              options=[{"label": eng["title"], "value": key} for key, eng in lab.ENGINES.items()],
                              value="sma_cross"),
                 html.Span(id="lab-head-result", className="lab-head-result"),
+                html.Span(id="stale-badge", className="stale-badge"),
                 html.Span(id="lab-verdict", className="lab-verdict", title=""),
                 html.Button("קבע כבסיס", id="base-set-btn", n_clicks=0, className="base-btn", title="הריצה הנוכחית תהיה נקודת הייחוס; כל ריצה הבאה תוצג לעומתה"),
                 dcc.Dropdown(id="version-select", className="settings-dropdown version-dd", clearable=True, searchable=False,
@@ -590,6 +613,7 @@ def build_layout() -> html.Div:
                             html.Div(className="tester-bar-row", children=[
                                 html.Div(className="wb-head", children=[
                                     html.Div(id="wb-title", className="wb-title"),
+                                    html.Details(id="wb-explain", className="wb-explain", children=[html.Summary("מה האסטרטגיה עושה?"), html.Div(id="wb-explain-body")]),
                                     html.Div(id="run-label", className="run-label"),
                                     html.Div(id="lab-delta", className="summary-strip"),
                                     html.Span(id="engine-key", style={"display": "none"}),
@@ -613,12 +637,14 @@ def build_layout() -> html.Div:
                                         html.Button("הרץ על כולם", id="multi-run-btn", n_clicks=0, className="run-btn secondary", title="מריץ את האסטרטגיה עם הערכים הנוכחיים על כל הטיים-פריימים המסומנים"),
                                     ]),
                                     html.Div(className="ver-save", children=[
+                                        html.Button("חזור לערכים שנטענו", id="revert-btn", n_clicks=0, className="cat-btn", title="מחזיר את כל הפרמטרים לערכים של האסטרטגיה או הגרסה שנטענה"),
+                                        dcc.Input(id="ver-note", type="text", placeholder="הערה לגרסה (לא חובה)", className="num-input ver-note", debounce=True),
                                         dcc.Input(id="ver-name", type="text", placeholder="שם לגרסה, למשל: וויקוף שמרני", className="num-input ver-input", debounce=True),
                                         html.Button("שמור גרסה", id="ver-save-btn", n_clicks=0, className="cat-btn", title="שומר את האסטרטגיה עם הערכים שהזנת, בשם שתבחר"),
                                         html.Span(id="ver-msg", className="opt-status"),
                                     ]),
                                     html.Label(className="auto-run", title="מריץ מחדש בכל שינוי פרמטר (לא על נרות דקה)", children=[
-                                        dcc.Checklist(id="auto-run", options=[{"label": "", "value": "on"}], value=[], persistence=True,
+                                        dcc.Checklist(id="auto-run", options=[{"label": "", "value": "on"}], value=["on"], persistence=True,
                                                       className="strategy-input-checkbox"),
                                         html.Span("הרצה אוטומטית"),
                                     ]),
@@ -1231,6 +1257,15 @@ app = Dash(
 )
 app.layout = build_layout()
 
+app.clientside_callback(
+    """function(p) { if (p && window.__pendingRun) window.__pendingRun(); return window.dash_clientside.no_update; }""",
+    Output("pending-run", "data", allow_duplicate=True), Input("pending-run", "data"), prevent_initial_call=True,
+)
+app.clientside_callback(
+    """function(tf) { var order = %s; return order.map(function(t){ return t === tf ? "tf-btn active" : "tf-btn"; }); }""" % json.dumps(list(TIMEFRAME_ORDER)),
+    Output({"type": "tf-btn", "tf": ALL}, "className", allow_duplicate=True), Input("tf-store", "data"), prevent_initial_call="initial_duplicate",
+)
+
 
 # ---------------------------------------------------------------- סרגל עליון
 @callback(
@@ -1271,7 +1306,7 @@ def load_chart(symbol, timeframe):
         from_cache_note = " · מהקאש (IB מנותק)"
 
     _FRAMES[(symbol, timeframe)] = df
-    _RESULTS.pop("last", None)
+    _R().pop("last", None)
     live.subscribe(symbol, timeframe)  # מעביר את מנוי ה-streaming לסימבול/טיים-פריים החדשים
     years = (df.index.max() - df.index.min()).days / 365.25
     status = (f"{len(df):,} bars · {df.index.min():%b %d, %Y} → {df.index.max():%b %d, %Y} "
@@ -1402,7 +1437,7 @@ def api_markers():
     """נתיב Flask ישיר (כמו /api/lod) לסימוני-עסקאות: assets/chart.js קורא לזה
     בכל שינוי טווח נראה בגרף (requestMarkersWindow), ומקבל רק את העסקאות שחופפות
     לחלון הזה - לא את כל 156K+ העסקאות של "Full backtest" בבת אחת. כל 156K+
-    העסקאות עצמן נשארות בזיכרון השרת (_RESULTS["last"]) לכל אורך החיים של
+    העסקאות עצמן נשארות בזיכרון השרת (_R()["last"]) לכל אורך החיים של
     התוצאה; כאן רק מסננים תת-קבוצה קטנה בכל בקשה.
     """
     args = flask.request.args
@@ -1414,7 +1449,7 @@ def api_markers():
         seq = args.get("seq")
     empty = {"symbol": symbol, "timeframe": timeframe, "seq": seq, "markers": [], "note": ""}
 
-    saved = _RESULTS.get("last")
+    saved = _R().get("last")
     if not saved:
         return flask.jsonify(empty)
     stats, _cash, saved_symbol, saved_timeframe = saved
@@ -2014,7 +2049,7 @@ def _filter_trades_by_period(trades: pd.DataFrame, period: str,
 def _key_stats_body(stats, cash: float, period: str, custom_from, custom_to):
     """כרטיסי ה-KPI בראש התוצאות (results.kpi_tiles). פילטר התקופה הישן בוטל -
     הטווח נבחר לפני הריצה בסרגל העבודה."""
-    return results.kpi_tiles(stats, cash, baseline=_RESULTS.get("baseline"))
+    return results.kpi_tiles(stats, cash, baseline=_R().get("baseline"))
 
 
 # ---------------------------------------------------------------- run inputs: log + banner + dropped-inputs warning
@@ -2160,7 +2195,7 @@ def run_or_switch(_window_data, result_tab, _prev_n, _next_n, period, custom_fro
                    strategy_input_values, strategy_input_ids, current_page, bt_range="all"):
     """מריץ בקטסט על כל ההיסטוריה (run-window-store, מ-"Add to chart" - כן, למרות
     השם: לפי בקשה מפורשת "Add to chart" רץ תמיד על כל הקאש), או רק מציג תוצאות
-    שכבר קיימות ב-_RESULTS["last"] אחרי החלפת לשונית-תוצאות רגילה/דפדוף בטבלת
+    שכבר קיימות ב-_R()["last"] אחרי החלפת לשונית-תוצאות רגילה/דפדוף בטבלת
     העסקאות/שינוי פילטר התקופה מעל גרף ה-Overview. סינכרוני כאן (לא thread נפרד)
     בטוח: המנוע הווקטורי (run_fast_sma_crossover_backtest) מסיים תוך כ-2-3
     שניות על 2.5 מיליון ברים, לא כמה דקות כמו backtesting.py הכללי - חסימה
@@ -2228,35 +2263,37 @@ def run_or_switch(_window_data, result_tab, _prev_n, _next_n, period, custom_fro
             slippage_ticks=float(slippage_ticks or 0),
             commission_per_contract=float(commission_per_contract or 0),
             market_order=(order_type != "Limit"),
-            exit_slippage_ticks=float(_RESULTS.get("exit_slip", 3)), fill_mode=_RESULTS.get("fill_mode", "realistic"),
+            exit_slippage_ticks=float(_R().get("exit_slip", 3)), fill_mode=_R().get("fill_mode", "realistic"),
         )
         try:
             stats = lab.run_engine(builtin_key, df_backtest, common_kwargs, strategy_overrides)
         except StrategyCompileError as exc:
             return (no_update, no_update, no_update, str(exc), no_update,
                     no_update, no_update, no_update, no_update)
-        _RESULTS["last"] = (stats, cash, symbol, timeframe)
-        _RESULTS["last_range"] = (df_backtest.index[0], df_backtest.index[-1])
-        _RESULTS.pop("wf", None)
+        _R()["last"] = (stats, cash, symbol, timeframe)
+        _R()["last_range"] = (df_backtest.index[0], df_backtest.index[-1])
+        _R().pop("wf", None)
         try:
             _q = lab.quick_stats(stats, cash); _tr = stats.get("_trades")
             _eq = _tr["PnL"].cumsum() if _tr is not None and len(_tr) else None
             _dd = float((_eq - _eq.cummax()).min()) if _eq is not None else 0.0
-            _RESULTS["last_summary"] = {"key": builtin_key, "timeframe": timeframe, "range": range_label, "net": _q["net"], "pf": _q["pf"],
+            _R()["last_summary"] = {"key": builtin_key, "timeframe": timeframe, "range": range_label, "net": _q["net"], "pf": _q["pf"],
+                                        "stamp": {"key": builtin_key, "timeframe": timeframe, "bt_range": bt_range, "symbol": symbol,
+                                                  "params": {k: (float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else v) for k, v in strategy_overrides.items()}},
                                         "trades": _q["trades"], "max_dd": _dd, "ratio": (_q["net"] / -_dd) if _dd < 0 else float("nan"),
                                         "verdict": lab.verdict(_tr, cash, float(multiplier or 1), size, df_backtest.index[0], df_backtest.index[-1])}
         except Exception as _exc:   # פסק הדין לא יפיל ריצה
             print(f"[verdict] {_exc!r}", flush=True)
         rec = lab.record_run(key=builtin_key, symbol=symbol, timeframe=timeframe, range_label=range_label,
                              params=strategy_overrides, stats=stats, cash=cash)
-        _RESULTS["last_label"] = (f"ריצה #{rec['id']} · {rec['title']} · {symbol} {timeframe} · "
+        _R()["last_label"] = (f"ריצה #{rec['id']} · {rec['title']} · {symbol} {timeframe} · "
                                   f"{range_label} · {len(df_backtest):,} נרות · {rec['at']}")
-        _RESULTS.setdefault("by_engine", {})[builtin_key] = {
-            "verdict": (_RESULTS.get("last_summary") or {}).get("verdict"),
+        _R().setdefault("by_engine", {})[builtin_key] = {
+            "verdict": (_R().get("last_summary") or {}).get("verdict"),
             "symbol": symbol, "timeframe": timeframe, "at": pd.Timestamp.now().strftime("%d/%m %H:%M"),
             "stats": lab.quick_stats(stats, cash), "params": dict(strategy_overrides),
         }
-        trade_count = results.filtered_count(stats, _RESULTS.get("trade_filter"))
+        trade_count = results.filtered_count(stats, _R().get("trade_filter"))
         # לא שולחים סימונים כאן בכלל - assets/chart.js מבקש אותם לפי דרישה
         # דרך /api/markers ברגע שהוא רואה backtestReady, על הטווח הנראה כרגע
         # בגרף, ואז שוב בכל שינוי טווח (בדיוק כמו LOD לנרות עצמם).
@@ -2270,12 +2307,12 @@ def run_or_switch(_window_data, result_tab, _prev_n, _next_n, period, custom_fro
                              period=period, custom_from=custom_from, custom_to=custom_to),
                 "", "tester", page, pag_style, page_info, perf_bar_style)
 
-    saved = _RESULTS.get("last")
+    saved = _R().get("last")
     if not saved:
         return (no_update, no_update, no_update, no_update, no_update,
                 no_update, no_update, no_update, no_update)
     stats, cash, _saved_symbol, _saved_timeframe = saved
-    trade_count = results.filtered_count(stats, _RESULTS.get("trade_filter"))
+    trade_count = results.filtered_count(stats, _R().get("trade_filter"))
     page = current_page or 0
     n_pages = max(1, -(-trade_count // TRADES_PAGE_SIZE))
     if triggered == "trades-next-btn":
@@ -2299,7 +2336,7 @@ def _result_body(tab: str, stats, cash: float, page: int = 0,
     if tab == "summary":
         return results.performance_table(stats, cash)
     if tab == "trades":
-        return results.trades_table(stats, page=page, page_size=TRADES_PAGE_SIZE, flt=_RESULTS.get("trade_filter"))
+        return results.trades_table(stats, page=page, page_size=TRADES_PAGE_SIZE, flt=_R().get("trade_filter"))
     if tab == "monthly":
         return results.monthly(stats, cash)
     if tab == "montecarlo":
@@ -2415,7 +2452,7 @@ def run_optimizer(n_clicks, code, symbol, timeframe, account_value, contracts, m
     common = dict(cash=float(account_value or 100_000), size=float(contracts or 1),
                   multiplier=float(multiplier or 1), slippage_ticks=float(slippage_ticks or 0),
                   commission_per_contract=float(commission or 0), market_order=(order_type != "Limit"),
-                  exit_slippage_ticks=float(_RESULTS.get("exit_slip", 3)), fill_mode=_RESULTS.get("fill_mode", "realistic"))
+                  exit_slippage_ticks=float(_R().get("exit_slip", 3)), fill_mode=_R().get("fill_mode", "realistic"))
     res = lab.optimize(key, df, common, overrides, grid)
     rows = res["rows"]
     if not rows:
@@ -2480,6 +2517,24 @@ def apply_optimized(n_clicks_list, store, code):
 
 
 @callback(
+    Output("catalog-pane", "children", allow_duplicate=True),
+    Input({"type": "ver-fav", "name": ALL}, "n_clicks"),
+    prevent_initial_call=True,
+)
+def toggle_favorite(n_clicks_list):
+    trig = callback_context.triggered_id
+    if not isinstance(trig, dict) or not any(n for n in n_clicks_list if n):
+        return no_update
+    with _STRATEGIES_LOCK:
+        allv = _load_strategies(); user = [x for x in allv if x.get("name") not in _BUILTIN_STRATEGY_NAMES]
+        for x in user:
+            if x.get("name") == trig.get("name"):
+                x.setdefault("settings", {})["favorite"] = not bool(x["settings"].get("favorite"))
+        _save_strategies(user)
+    return _catalog_children()
+
+
+@callback(
     Output("version-select", "value", allow_duplicate=True),
     Input({"type": "catalog-version", "name": ALL}, "n_clicks"),
     prevent_initial_call=True,
@@ -2494,24 +2549,27 @@ def catalog_version(n_clicks_list):
 @callback(
     Output("code-input", "value", allow_duplicate=True),
     Output("panel-tabs", "value", allow_duplicate=True),
-    Output("run-btn", "n_clicks", allow_duplicate=True),
+    Output("tf-store", "data", allow_duplicate=True), Output({"type": "tf-btn", "tf": ALL}, "className", allow_duplicate=True),
+    Output("pending-run", "data"),
     Input({"type": "catalog-load", "key": ALL}, "n_clicks"),
     Input({"type": "catalog-run", "key": ALL}, "n_clicks"),
-    State("run-btn", "n_clicks"),
+    State("tf-store", "data"),
     prevent_initial_call=True,
 )
-def catalog_action(load_clicks, run_clicks, run_n):
+def catalog_action(load_clicks, run_clicks, cur_tf):
+    """טעינה מהכרטיס מביאה גם את הטיים-פריים של האסטרטגיה; "טען והרץ" מסמן ריצה
+    שתתבצע (assets/hotkeys.js) אחרי שהגרף עבר לטיים-פריים הזה."""
+    NU = no_update
     trig = callback_context.triggered_id
     if not isinstance(trig, dict) or not (any(n for n in load_clicks if n) or any(n for n in run_clicks if n)):
-        return no_update, no_update, no_update
+        return NU, NU, NU, [NU] * len(TIMEFRAME_ORDER), NU
     key = trig.get("key")
     if key not in lab.ENGINES:
-        return no_update, no_update, no_update
-    code = lab.ENGINES[key]["code"]
-    if trig.get("type") == "catalog-run":
-        # העלאת n_clicks של "Add to chart" מפעילה את אותה שרשרת בדיוק כמו לחיצה ידנית
-        return code, "tester", (run_n or 0) + 1
-    return code, "tester", no_update
+        return NU, NU, NU, [NU] * len(TIMEFRAME_ORDER), NU
+    code = lab.ENGINES[key]["code"]; tf = lab.ENGINES[key].get("timeframe") or cur_tf
+    classes = ["tf-btn active" if t == tf else "tf-btn" for t in TIMEFRAME_ORDER]
+    pending = {"n": int(time.time() * 1000)} if trig.get("type") == "catalog-run" else NU
+    return code, "tester", tf, classes, pending
 
 
 @callback(
@@ -2548,7 +2606,7 @@ def run_multi_timeframe(n, code, symbol, tfs, account_value, contracts, multipli
     cash = float(account_value or 100_000); size = float(contracts or 1)
     common = dict(cash=cash, size=size, multiplier=float(multiplier or 1), slippage_ticks=float(slippage_ticks or 0),
                   commission_per_contract=float(commission or 0), market_order=(order_type != "Limit"),
-                  exit_slippage_ticks=float(_RESULTS.get("exit_slip", 3)), fill_mode=_RESULTS.get("fill_mode", "realistic"))
+                  exit_slippage_ticks=float(_R().get("exit_slip", 3)), fill_mode=_R().get("fill_mode", "realistic"))
     rows = []
     for tf in [t for t in TIMEFRAME_ORDER if t in (tfs or [])]:
         df = load_full_history(symbol, tf, extended_hours=True)
@@ -2584,7 +2642,7 @@ def tester_run(n, run_n):
 
 @callback(Output("run-label", "children"), Input("key-stats", "children"), prevent_initial_call=True)
 def show_run_label(_):
-    return _RESULTS.get("last_label", "")
+    return _R().get("last_label", "")
 
 
 def _history_list_children():
@@ -2744,9 +2802,9 @@ def run_walk_forward(n_clicks, code, symbol, timeframe, account_value, contracts
     common = dict(cash=float(account_value or 100_000), size=float(contracts or 1),
                   multiplier=float(multiplier or 1), slippage_ticks=float(slippage_ticks or 0),
                   commission_per_contract=float(commission or 0), market_order=(order_type != "Limit"),
-                  exit_slippage_ticks=float(_RESULTS.get("exit_slip", 3)), fill_mode=_RESULTS.get("fill_mode", "realistic"))
+                  exit_slippage_ticks=float(_R().get("exit_slip", 3)), fill_mode=_R().get("fill_mode", "realistic"))
     wf = lab.walk_forward(key, df, common, overrides, grid, n_windows=int(n_windows or 5), rank_by=rank_by or "net")
-    _RESULTS["wf"] = [{"train_from": w["train_from"], "train_to": w["train_to"], "test_from": w["test_from"], "test_to": w["test_to"]}
+    _R()["wf"] = [{"train_from": w["train_from"], "train_to": w["train_to"], "test_from": w["test_from"], "test_to": w["test_to"]}
                       for w in wf["windows"]]
     return results.walk_forward_view(wf, symbol, timeframe, range_label)
 
@@ -2774,7 +2832,7 @@ def paper_start(n, code, symbol, timeframe, account_value, contracts, multiplier
     common = dict(cash=float(account_value or 100_000), size=float(contracts or 1),
                   multiplier=float(multiplier or 1), slippage_ticks=float(slippage_ticks or 0),
                   commission_per_contract=float(commission or 0), market_order=(order_type != "Limit"),
-                  exit_slippage_ticks=float(_RESULTS.get("exit_slip", 3)), fill_mode=_RESULTS.get("fill_mode", "realistic"))
+                  exit_slippage_ticks=float(_R().get("exit_slip", 3)), fill_mode=_R().get("fill_mode", "realistic"))
     s = paper.start_session(key=key, symbol=symbol, timeframe=timeframe, params=params, common=common)
     return f"סשן #{s['id']} נפתח ({s['title']} · {s['symbol']} {s['timeframe']}). הבדיקה הראשונה תוך כמה שניות."
 
@@ -2883,7 +2941,7 @@ def _verdict_pill(v: dict | None):
 
 def _delta_line():
     """רצועת סיכום מתחת לשם האסטרטגיה: רווח, PF, ירידה, עסקאות, יחס, ולכל אחד ההפרש מהבסיס."""
-    cur, base = _RESULTS.get("last_summary"), _RESULTS.get("baseline")
+    cur, base = _R().get("last_summary"), _R().get("baseline")
     if not cur:
         return html.Div("עדיין לא הורץ. בחר אסטרטגיה למעלה, כוון פרמטרים ולחץ \"הרץ בדיקה\" (או Enter בכל שדה).", className="summary-empty")
     def chip(label, value_txt, cls, a=None, b=None, money=False):
@@ -2902,18 +2960,64 @@ def _delta_line():
         chip("עסקאות", f"{cur['trades']:,}", "neu"),
     ]
     tail = html.Span((f"בסיס: {base['net']:,.0f}$ · {base['timeframe']}" if base else "לחץ \"קבע כבסיס\" כדי להשוות כל שינוי לריצה הזו"), className="sum-base")
-    return html.Div(chips + [tail], className="summary-strip-inner")
+    v = cur.get("verdict") or {}
+    why = html.Details(className="verdict-why", children=[html.Summary("למה פסק הדין הזה?"),
+                                                           html.Ul([html.Li(("✓ " if ok else "✗ ") + c, className=("ok" if ok else "bad")) for c, ok in v.get("checks", [])])]) if v else None
+    return html.Div([html.Div(chips + [tail], className="summary-strip-inner"), why])
+
+
+@callback(Output("wb-explain-body", "children"), Input("code-input", "value"))
+def explain_strategy(code):
+    key = lab.engine_key_for_code(code); eng = lab.ENGINES[key]
+    # שורות ההערה בראש התבנית (באנגלית, כמו שנכתבו) = כללי הכניסה/יציאה המדויקים
+    rules = [l.lstrip("# ").rstrip() for l in (eng["code"] or "").splitlines() if l.startswith("#") and "strategy:" not in l and "input" not in l and "section:" not in l]
+    main_params = [f"{lab.param_en(n)}: {lab.PARAM_HELP.get(n, lab.param_he(n))}" for n, *_ in eng["params"][:4]]
+    return html.Div([
+        html.P(eng["desc"], className="explain-desc"),
+        html.Div("הכללים המדויקים:", className="explain-h"), html.Pre("\n".join(rules), className="explain-rules", dir="ltr"),
+        html.Div("הפרמטרים שהכי משפיעים:", className="explain-h"), html.Ul([html.Li(t) for t in main_params]),
+        html.Div(f"טיים-פריים מומלץ: {eng.get('timeframe', '')}", className="muted"),
+    ])
+
+
+@callback(Output("stale-badge", "children"), Output("stale-badge", "className"),
+          Input("code-input", "value"), Input("tf-store", "data"), Input("bt-range", "value"), Input("symbol-input", "value"),
+          Input({"type": "strategy-input", "name": ALL}, "value"), Input({"type": "strategy-input", "name": ALL}, "id"),
+          Input("run-label", "children"), prevent_initial_call=True)
+def freshness(code, tf, bt_range, symbol, in_vals, in_ids, _label):
+    """האם התוצאה המוצגת עדיין תואמת למה שעל המסך (אסטרטגיה, טיים-פריים, טווח, ערכים)."""
+    cur = _R().get("last_summary"); st = (cur or {}).get("stamp")
+    if not st:
+        return "", "stale-badge"
+    params = {d.get("name"): (bool(v) if isinstance(v, list) else v) for v, d in zip(in_vals, in_ids) if isinstance(d, dict) and d.get("name")}
+    reasons = []
+    if lab.engine_key_for_code(code) != st["key"]: reasons.append("אסטרטגיה אחרת")
+    if tf != st["timeframe"]: reasons.append(f"טיים-פריים {st['timeframe']}, עכשיו {tf}")
+    if (bt_range or "all") != (st.get("bt_range") or "all"): reasons.append("טווח אחר")
+    if (symbol or "").strip().upper() != st.get("symbol"): reasons.append("סימבול אחר")
+    changed = []
+    for k, v in params.items():
+        old = st["params"].get(k)
+        try:
+            same = (bool(v) == bool(old)) if isinstance(old, bool) else (old is not None and v not in (None, "") and abs(float(v) - float(old)) < 1e-9)
+        except (TypeError, ValueError):
+            same = v == old
+        if not same: changed.append(lab.param_en(k))
+    if changed: reasons.append("שונו: " + ", ".join(changed[:4]) + ("…" if len(changed) > 4 else ""))
+    if not reasons:
+        return "", "stale-badge"
+    return html.Span(["לא עדכני, הרץ שוב · ", html.Span(" · ".join(reasons), className="muted")], title="התוצאה המוצגת חושבה עם הגדרות אחרות"), "stale-badge on"
 
 
 @callback(Output("lab-head-result", "children"), Output("strategy-select", "options"),
           Output("lab-verdict", "children"), Output("lab-verdict", "title"), Output("lab-delta", "children"),
           Input("key-stats", "children"), Input("code-input", "value"), Input("base-set-btn", "n_clicks"), prevent_initial_call=True)
 def refresh_lab_head(_stats, code, _base_clicks):
-    if callback_context.triggered_id == "base-set-btn" and _RESULTS.get("last_summary"):
-        _RESULTS["baseline"] = dict(_RESULTS["last_summary"])
-    cur = _RESULTS.get("last_summary")
+    if callback_context.triggered_id == "base-set-btn" and _R().get("last_summary"):
+        _R()["baseline"] = dict(_R()["last_summary"])
+    cur = _R().get("last_summary")
     pill, tip = _verdict_pill(cur.get("verdict") if cur and lab.engine_key_for_code(code) == cur.get("key") else None)
-    by = _RESULTS.get("by_engine", {})
+    by = _R().get("by_engine", {})
     opts = []
     for key, eng in lab.ENGINES.items():
         last = by.get(key)
@@ -2935,7 +3039,7 @@ def _ep(ts) -> int:
 
 
 def _last_for(symbol: str, timeframe: str):
-    saved = _RESULTS.get("last")
+    saved = _R().get("last")
     if not saved:
         return None
     stats, cash, saved_symbol, saved_timeframe = saved
@@ -3022,10 +3126,10 @@ def api_context():
     last = _last_for(symbol, timeframe)
     if last:
         stats, _cash = last
-        rng = _RESULTS.get("last_range")
+        rng = _R().get("last_range")
         if rng:
             out["tested"] = {"from": _ep(rng[0]), "to": _ep(rng[1])}
-        out["wf"] = [{k: _ep(pd.Timestamp(v)) for k, v in w.items()} for w in _RESULTS.get("wf", [])]
+        out["wf"] = [{k: _ep(pd.Timestamp(v)) for k, v in w.items()} for w in _R().get("wf", [])]
         tr = stats["_trades"]
         if not tr.empty:
             o = tr.sort_values("ExitTime")
@@ -3063,14 +3167,14 @@ def show_trade_filters(tab):
     prevent_initial_call=True,
 )
 def apply_trade_filters(sort, side, result, min_abs, tab):
-    _RESULTS["trade_filter"] = {"sort": sort, "side": side, "result": result, "min_abs": min_abs or 0}
-    saved = _RESULTS.get("last")
+    _R()["trade_filter"] = {"sort": sort, "side": side, "result": result, "min_abs": min_abs or 0}
+    saved = _R().get("last")
     if tab != "trades" or not saved:
         return no_update, no_update, no_update, no_update
     stats, cash, _s, _t = saved
-    count = results.filtered_count(stats, _RESULTS["trade_filter"])
+    count = results.filtered_count(stats, _R()["trade_filter"])
     style, info = _trades_pagination_state("trades", count, 0)
-    return results.trades_table(stats, page=0, page_size=TRADES_PAGE_SIZE, flt=_RESULTS["trade_filter"]), 0, style, info
+    return results.trades_table(stats, page=0, page_size=TRADES_PAGE_SIZE, flt=_R()["trade_filter"]), 0, style, info
 
 
 # ---------------------------------------------------------------- גרסאות שמורות (אסטרטגיה + הערכים שהוזנו, בשם שנבחר)
@@ -3081,10 +3185,11 @@ def _user_versions() -> list[dict]:
 
 def _version_options():
     opts = []
-    for v in _user_versions():
+    for v in sorted(_user_versions(), key=lambda x: (not bool((x.get("settings") or {}).get("favorite")), (x.get("name") or "").lower())):
         key = lab.engine_key_for_code(v.get("code", ""))
         tf = (v.get("settings") or {}).get("timeframe")
-        opts.append({"label": "\u200f" + v["name"] + "  ·  " + lab.ENGINES[key]["title"] + (f"  ·  {tf}" if tf else ""), "value": v["name"]})
+        star = "★ " if (v.get("settings") or {}).get("favorite") else ""
+        opts.append({"label": "\u200f" + star + v["name"] + "  ·  " + lab.ENGINES[key]["title"] + (f"  ·  {tf}" if tf else ""), "value": v["name"]})
     return opts
 
 
@@ -3101,11 +3206,11 @@ def init_version_options(_tab):
     State({"type": "strategy-input", "name": ALL}, "value"), State({"type": "strategy-input", "name": ALL}, "id"),
     State("account-value-input", "value"), State("contracts-input", "value"), State("multiplier-input", "value"),
     State("slippage-input", "value"), State("settings-commission-input", "value"), State("version-select", "value"),
-    State("tf-store", "data"), State("bt-range", "value"), State("symbol-input", "value"),
+    State("tf-store", "data"), State("bt-range", "value"), State("symbol-input", "value"), State("ver-note", "value"),
     prevent_initial_call=True,
 )
 def save_or_delete_version(n_save, n_del, name, code, in_vals, in_ids, capital, contracts, multiplier, slippage, commission, selected,
-                           timeframe=None, bt_range=None, symbol=None):
+                           timeframe=None, bt_range=None, symbol=None, note=None):
     trig = callback_context.triggered_id
     if trig == "ver-del-btn":
         if not n_del or not selected:
@@ -3125,8 +3230,9 @@ def save_or_delete_version(n_save, n_del, name, code, in_vals, in_ids, capital, 
     entry = {"name": name, "code": saved_code,
              "settings": {"capital": capital, "contracts": contracts, "multiplier": multiplier, "slippage": slippage, "commission": commission,
                           "timeframe": timeframe, "range": bt_range, "symbol": (symbol or "").strip().upper() or None,
-                          "exit_slip": _RESULTS.get("exit_slip", 3), "fill_mode": _RESULTS.get("fill_mode", "realistic"),
-                          "saved_at": f"{pd.Timestamp.now():%Y-%m-%d %H:%M}"}}
+                          "exit_slip": _R().get("exit_slip", 3), "fill_mode": _R().get("fill_mode", "realistic"),
+                          "saved_at": f"{pd.Timestamp.now():%Y-%m-%d %H:%M}", "saved_by": __import__("getpass").getuser(),
+                          "note": (note or "").strip() or None}}
     with _STRATEGIES_LOCK:
         rest = [s for s in _load_strategies() if s.get("name") != name and s.get("name") not in _BUILTIN_STRATEGY_NAMES]
         rest.append(entry); rest.sort(key=lambda x: (x.get("name") or "").lower())
@@ -3163,8 +3269,8 @@ def load_version(name):
 
 @callback(Output("fill-mode-input", "className"), Input("exit-slippage-input", "value"), Input("fill-mode-input", "value"))
 def remember_fill_settings(exit_slip, mode):
-    _RESULTS["exit_slip"] = float(exit_slip or 0)
-    _RESULTS["fill_mode"] = mode or "realistic"
+    _R()["exit_slip"] = float(exit_slip or 0)
+    _R()["fill_mode"] = mode or "realistic"
     return "settings-dropdown"
 
 

@@ -97,6 +97,11 @@ def _dur_text(minutes: float | None) -> str:
 
 
 # ------------------------------------------------------------------ KPI
+def _help(label: str) -> str:
+    from . import lab as _lab
+    return _lab.METRIC_HELP.get(label, "")
+
+
 def kpi_tiles(stats: dict, cash: float, bh_pct: float | None = None, baseline: dict | None = None) -> html.Div:
     tr = stats["_trades"]
     m = metrics(tr, cash)
@@ -123,7 +128,7 @@ def kpi_tiles(stats: dict, cash: float, bh_pct: float | None = None, baseline: d
     ]
     grid = html.Div(className="kpi-grid", children=[
         html.Div(className=f"kpi {cls}", children=[
-            html.Div(label, className="kpi-label"),
+            html.Div([label, html.Span("?", className="help-q", title=_help(label))], className="kpi-label"),
             html.Div([value, deltas.get(label)], className="kpi-value-row"),
             html.Div(sub, className="kpi-sub"),
         ]) for label, value, cls, sub in tiles
