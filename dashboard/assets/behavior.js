@@ -78,9 +78,18 @@
             else if (hint.textContent !== want) hint.textContent = want;        // כותבים רק כשבאמת השתנה - אחרת לולאת mutation
         } else if (hint) hint.remove();
     }
+    // כותב ערך לשדה כך שגם React/Dash יקבל אותו: setter מקורי + input, ואז focusout/blur
+    // אמיתיים - dcc.Input עם debounce משדר לשרת רק ביציאה מהשדה (או אחרי הפסקת הקלדה),
+    // ו-blur() על שדה שלא היה בפוקוס לא עושה כלום (ה-QA מצא ש"חזרה" הציגה 15 אבל הריצה המשיכה עם 60).
     function setNative(inp, v) {
         var setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
-        setter.call(inp, v); inp.dispatchEvent(new Event("input", {bubbles: true})); inp.dispatchEvent(new Event("change", {bubbles: true})); inp.blur();
+        try { inp.focus(); } catch (err) {}
+        setter.call(inp, v);
+        inp.dispatchEvent(new Event("input", {bubbles: true}));
+        inp.dispatchEvent(new Event("change", {bubbles: true}));
+        inp.dispatchEvent(new FocusEvent("focusout", {bubbles: true}));
+        inp.dispatchEvent(new FocusEvent("blur"));
+        try { inp.blur(); } catch (err) {}
     }
     document.addEventListener("click", function (e) {
         var r = e.target && e.target.closest && e.target.closest(".param-reset");

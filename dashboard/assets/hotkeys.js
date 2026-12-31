@@ -33,11 +33,7 @@
         var f = e.target && e.target.closest && e.target.closest(".param-field");
         if (f) f.classList.add("dirty");
     }, true);
-    document.addEventListener("change", function (e) {
-        var f = e.target && e.target.closest && e.target.closest(".param-field");
-        if (!f) return;
-        if (autoRunOn()) setTimeout(runNow, 250);
-    }, true);
+    // ההרצה האוטומטית עצמה מנוהלת ב-behavior.js (מקור אחד, עם השהיה), כאן רק הסימון
     var mo = new MutationObserver(function () {
         document.querySelectorAll(".param-field.dirty").forEach(function (el) { el.classList.remove("dirty"); });
     });

@@ -141,7 +141,7 @@ def load_ohlcv_preferring_1m_cache(symbol: str, timeframe: str, days: int,
     בקאש בשכבה עדינה יותר ורק צריך לדגום אותה.
     """
     if timeframe != "1m":
-        now = pd.Timestamp.now()
+        now = now_source_naive()
         from_ts = now - pd.Timedelta(days=days)
         resampled = load_lod_window_from_1m_cache(
             symbol, timeframe, use_rth=not extended_hours, from_ts=from_ts, to_ts=now
@@ -228,6 +228,28 @@ def load_latest_bars(symbol: str, timeframe: str, extended_hours: bool = False, 
 # ההפרש בין השעונים אינו קבוע לאורך השנה.
 SOURCE_TZ = "America/New_York"
 DISPLAY_TZ = "Asia/Jerusalem"
+
+
+def atomic_write_text(path: "Path | str", text: str) -> None:
+    """כתיבה אטומית: קובץ זמני באותה תיקייה ואז os.replace - קריסה באמצע לא
+    משאירה קובץ חתוך/ריק (strategies.json מנוהל ב-git, run_history.json, paper_sessions.json)."""
+    import os, tempfile
+    path = Path(path)
+    fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=path.name + ".", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.replace(tmp, path)
+    except Exception:
+        try: os.unlink(tmp)
+        except OSError: pass
+        raise
+
+
+def now_source_naive() -> pd.Timestamp:
+    """'עכשיו' בשעון ניו-יורק כ-naive, להשוואה מול אינדקס הנרות (SOURCE_TZ).
+    pd.Timestamp.now() המקומי (ישראל) מקדים את ניו-יורק ב-7 שעות והתיר בקשות 'לעתיד'."""
+    return pd.Timestamp.now(tz=SOURCE_TZ).tz_localize(None)
 
 
 def to_display_naive(idx: pd.DatetimeIndex) -> pd.DatetimeIndex:

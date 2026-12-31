@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import itertools
 import re
+import math
 import time
 
 import numpy as np
@@ -26,14 +27,15 @@ MNQ_TICK = 0.25
 
 
 def _cast(caster, raw):
-    if caster is None:
-        if isinstance(raw, list):
-            return bool(raw)
-        if isinstance(raw, str):
-            return raw.strip().lower() in ("1", "true", "on", "yes")
+    """המרה בטוחה של ערך מהממשק: בוליאני מרשימה/מחרוזת, מספרים בלי NaN/inf."""
+    if caster is _B:
+        if isinstance(raw, list): return bool(raw)
+        if isinstance(raw, str): return raw.strip().lower() in ("1", "true", "on", "yes", "כן")
         return bool(raw)
-    return caster(raw)
-
+    v = float(raw)
+    if not math.isfinite(v):
+        raise ValueError("ערך לא סופי")
+    return int(round(v)) if caster is _I else v
 
 # ------------------------------------------------------------------ אפשרויות ביצוע משותפות
 # קבוצות "יציאה" ו"סינון" שמתווספות לכל אסטרטגיה שרצה דרך הסימולטור המשותף. השמות
@@ -314,12 +316,38 @@ def exec_options(key: str, overrides: dict) -> dict:
     return out
 
 
+_LEN_HINT = ("LEN", "PERIOD", "BARS", "WINDOW", "MINUTES", "LOOKBACK", "STREAK")
+
+
+def _validate(key: str, kwargs: dict, overrides: dict) -> None:
+    """ערכים שאין להם משמעות -> הודעה ברורה במקום חריגה גולמית או תוצאה שקטה."""
+    for name, param, caster, default in ENGINES[key]["params"]:
+        v = kwargs.get(param)
+        if v is None or isinstance(v, bool):
+            continue
+        if caster is _I and any(h in name for h in _LEN_HINT) and v <= 0 and name not in ("TIME_STOP_BARS", "REGIME_MA", "EMA_TREND", "HTF_HOURS", "LAST_ENTRY_MIN"):
+            raise S.StrategyCompileError(f"{param_en(name)}: חייב להיות מספר חיובי (התקבל {v})")
+        if isinstance(v, float) and not math.isfinite(v):
+            raise S.StrategyCompileError(f"{param_en(name)}: ערך לא תקין")
+
+
+def _bar_minutes(df: pd.DataFrame) -> float:
+    if len(df) < 3:
+        return 0.0
+    d = np.diff(df.index.values[:5000].astype("datetime64[s]").astype(np.int64))
+    d = d[d > 0]
+    return float(np.median(d)) / 60.0 if len(d) else 0.0
+
+
 def run_engine(key: str, df: pd.DataFrame, common: dict, overrides: dict) -> dict:
     import inspect
     runner = ENGINES[key]["runner"]
+    if ENGINES[key].get("timeframe") == "1m" and not ENGINES[key].get("shared_exec") and _bar_minutes(df) > 1.5:
+        raise S.StrategyCompileError(f"\"{ENGINES[key]['title']}\" בנויה לנרות דקה. עבור לטיים-פריים 1m (הגרף עכשיו על {_bar_minutes(df):g} דקות).")
     params = inspect.signature(runner).parameters
     common = {k: v for k, v in common.items() if k in params}
     kwargs = build_kwargs(key, overrides)
+    _validate(key, kwargs, overrides)
     if "exec_opts" in params and ENGINES[key].get("exec_params"):
         kwargs["exec_opts"] = exec_options(key, overrides)
     return runner(df, **common, **kwargs)
@@ -332,6 +360,18 @@ def code_overrides(code: str) -> dict:
 
 # ------------------------------------------------------------------ כתיבת ערכים לקוד
 _INPUT_LINE = re.compile(r"^(\s*)([A-Za-z_][A-Za-z0-9_]*)(\s*=\s*)(.+?)(\s*#\s*input\s*)$")
+
+
+def _fmt_input_value(v) -> str:
+    """ערך לשורת '# input': בוליאני -> True/False, שלם -> ללא נקודה, שבר -> repr מלא (0.125 נשאר 0.125)."""
+    if isinstance(v, bool): return "True" if v else "False"
+    if isinstance(v, (int, np.integer)): return str(int(v))
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return repr(v)
+    if math.isfinite(f) and f == int(f) and abs(f) < 1e15 and not isinstance(v, float): return str(int(f))
+    return repr(f) if math.isfinite(f) else "0"
 
 
 def apply_inputs_to_code(code: str, values: dict) -> str:
@@ -348,7 +388,7 @@ def apply_inputs_to_code(code: str, values: dict) -> str:
             elif isinstance(v, float) and float(v).is_integer() and abs(v) < 1e9 and not _looks_float(m.group(4)):
                 txt = str(int(v))
             else:
-                txt = f"{v:g}" if isinstance(v, float) else str(v)
+                txt = repr(float(v)) if isinstance(v, float) else str(v)
             line = f"{m.group(1)}{m.group(2)}{m.group(3)}{txt}{m.group(5)}"
         out.append(line)
     return "\n".join(out) + ("\n" if (code or "").endswith("\n") else "")
@@ -380,12 +420,33 @@ def quick_stats(stats: dict, cash: float) -> dict:
 MAX_COMBOS = 400
 
 
+def grid_error(lo, hi, step) -> str:
+    """הסבר קצר למה value_grid החזיר רשימה ריקה (הודעה אחידה הטעתה גם משתמשים וגם QA)."""
+    try:
+        lo, hi, step = float(lo), float(hi), float(step)
+    except (TypeError, ValueError):
+        return "מלא את שלושת השדות: מ-, עד, צעד."
+    if not all(math.isfinite(x) for x in (lo, hi, step)):
+        return "הערכים חייבים להיות מספרים סופיים."
+    if step <= 0:
+        return "הצעד חייב להיות גדול מאפס."
+    if hi < lo:
+        return "\"עד\" קטן מ\"מ-\"."
+    if (hi - lo) / step > MAX_COMBOS:
+        return f"יותר מדי ערכים ({int((hi - lo) / step) + 1:,}); המקסימום {MAX_COMBOS}. הגדל את הצעד או צמצם את הטווח."
+    return "טווח לא תקין."
+
+
 def value_grid(lo, hi, step) -> list:
     try:
         lo, hi, step = float(lo), float(hi), float(step)
     except (TypeError, ValueError):
         return []
-    if step <= 0 or hi < lo:
+    if step <= 0 or hi < lo or not all(math.isfinite(x) for x in (lo, hi, step)):
+        return []
+    # תקרה לפני np.arange: טווח כמו 8..10^9 בצעד 3 היה מנסה להקצות מאות מיליוני ערכים
+    # ותוקע את השרת (ממצא QA). יותר מ-MAX_COMBOS ערכים לפרמטר אחד ממילא לא נסרקים.
+    if (hi - lo) / step > MAX_COMBOS:
         return []
     vals = np.arange(lo, hi + step * 0.5, step)
     return [float(round(v, 6)) for v in vals]
@@ -404,19 +465,21 @@ def optimize(key: str, df: pd.DataFrame, common: dict, base_overrides: dict,
     cut = int(len(df) * float(split_frac))
     df_in, df_out = df.iloc[:cut], df.iloc[cut:]
     cash = float(common.get("cash", 100_000.0))
-    rows = []
+    rows = []; skipped = []
     t0 = time.time()
+    unknown = [n_ for n_ in names if n_ not in {p[0] for p in ENGINES[key]["params"]} | {p[0] for p in ENGINES[key].get("exec_params", [])}]
     for combo in combos:
         ov = dict(base_overrides)
         ov.update(dict(zip(names, combo)))
         try:
             s_in = quick_stats(run_engine(key, df_in, common, ov), cash)
             s_out = quick_stats(run_engine(key, df_out, common, ov), cash)
-        except S.StrategyCompileError:
+        except S.StrategyCompileError as exc:
+            skipped.append((dict(zip(names, combo)), str(exc)))
             continue
         rows.append({"params": dict(zip(names, combo)), "in": s_in, "out": s_out})
     rows.sort(key=lambda r: r["in"]["net"], reverse=True)
-    return {"rows": rows, "names": names, "truncated": truncated, "n_combos": len(combos),
+    return {"rows": rows, "names": names, "truncated": truncated, "n_combos": len(combos), "skipped": skipped, "unknown_params": unknown,
             "seconds": time.time() - t0, "in_from": str(df_in.index[0])[:10] if len(df_in) else "",
             "in_to": str(df_in.index[-1])[:10] if len(df_in) else "",
             "out_from": str(df_out.index[0])[:10] if len(df_out) else "",
@@ -470,8 +533,9 @@ def _save_history() -> None:
     """שומר את ההיסטוריה (בלי טבלאות העסקאות) כדי שתשרוד הפעלה מחדש."""
     try:
         import json
+        from dashboard.data import atomic_write_text
         rows = [{k: v for k, v in r.items() if k != "trades"} for r in RUN_HISTORY]
-        _HISTORY_PATH.write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
+        atomic_write_text(_HISTORY_PATH, json.dumps(rows, ensure_ascii=False))
     except Exception:
         pass
 

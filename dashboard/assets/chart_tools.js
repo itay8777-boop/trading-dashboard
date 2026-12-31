@@ -624,6 +624,7 @@
     });
     document.addEventListener("keydown", function (e) {
         var tg = e.target; if (tg && (tg.tagName === "INPUT" || tg.tagName === "TEXTAREA" || tg.isContentEditable)) return;
+        if (e.metaKey || e.ctrlKey || e.altKey) return;      // Cmd+C / Ctrl+P וכו' שייכים לדפדפן, לא לגרף
         var t = tv(); if (!t) return;
         var ts = t.chart.timeScale();
         if (e.key === "ArrowRight") { if (S.replay) replayStep(1); else if (e.shiftKey) ts.scrollToPosition(ts.scrollPosition() + 1, false); else step(1); }

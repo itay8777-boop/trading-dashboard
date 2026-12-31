@@ -194,7 +194,18 @@ def ema(values, n):
     return pd.Series(values).ewm(span=int(n), adjust=False).mean().to_numpy()
 
 
+def _positive_int(name: str, value, minimum: int = 1) -> int:
+    try:
+        v = int(value)
+    except (TypeError, ValueError):
+        raise StrategyCompileError(f"{name}: חייב להיות מספר שלם, התקבל {value!r}")
+    if v < minimum:
+        raise StrategyCompileError(f"{name}: חייב להיות לפחות {minimum}, התקבל {v}")
+    return v
+
+
 def rsi(values, n=14):
+    n = _positive_int("RSI length", n)
     s = pd.Series(values)
     delta = s.diff()
     gain = delta.clip(lower=0).ewm(alpha=1 / int(n), adjust=False).mean()
@@ -642,151 +653,22 @@ def run_hammer_rsi_backtest(df: pd.DataFrame, *, cash: float = 100_000.0,
     all_idx = all_idx[order]
     is_long_arr = is_long_arr[order]
 
-    # סליפג' רק על הכניסה (הזמנת Market) - בדיוק כמו run_fast_sma_crossover_backtest;
-    # היציאות עצמן (סטופ/טייק) כבר מוגדרות כמחיר-סף קבוע, לא הזמנת Market.
     slippage_amount = (float(slippage_ticks) * float(tick_size)) if market_order else 0.0
-    mode = fill_mode if fill_mode in FILL_MODES else "realistic"
-    x_slip = slippage_amount if exit_slippage_ticks is None else float(exit_slippage_ticks) * float(tick_size)
-    if mode == "worst":
-        x_slip *= 2.0
-    tp_pad = float(tick_size) if mode == "worst" else 0.0
-
-    entry_times, exit_times = [], []
-    entry_prices, exit_prices, sizes = [], [], []
-    entry_fill_idxs, exit_idxs = [], []
-    sl_out, tp_out = [], []
-
-    n_events = len(all_idx)
-    i_ptr = 0
-    while i_ptr < n_events:
-        sig_i = int(all_idx[i_ptr])
-        is_long = bool(is_long_arr[i_ptr])
-        fill_i = sig_i + 1
-        if fill_i >= n:
-            break  # סימן על הבר האחרון - אין בר הבא למלא בו את הכניסה
-
-        raw_entry = open_[fill_i]
-        entry_price = raw_entry + slippage_amount if is_long else raw_entry - slippage_amount
-        if is_long:
-            tp_level = entry_price + take_profit_pts
-            sl_level = entry_price - stop_loss_pts
-        else:
-            tp_level = entry_price - take_profit_pts
-            sl_level = entry_price + stop_loss_pts
-
-        # חיפוש וקטורי (לא לולאת-בר) של הבר הראשון *אחרי* הכניסה שבו high/low
-        # נוגע ב-SL או ב-TP.
-        search_high = high[fill_i + 1:]
-        search_low = low[fill_i + 1:]
-        if is_long:
-            hit_tp = search_high >= tp_level + tp_pad
-            hit_sl = search_low <= sl_level
-        else:
-            hit_tp = search_low <= tp_level - tp_pad
-            hit_sl = search_high >= sl_level
-        hit_any = hit_tp | hit_sl
-
-        if not hit_any.any():
-            # לא נסגר עד סוף הדאטה - סוגרים על הסגירה האחרונה הידועה (כמו
-            # backtesting.py: פוזיציה פתוחה בסוף הריצה נסגרת, לא נעלמת).
-            exit_i = n - 1
-            exit_price = _exit_fill(is_long=is_long, kind="forced", level=float(close[exit_i]), bar_open=float(open_[exit_i]),
-                                    bar_close=float(close[exit_i]), slip=x_slip, mode=mode)
-        else:
-            rel = int(np.argmax(hit_any))
-            exit_i = fill_i + 1 + rel
-            # שני הרמות נחצו באותו בר - מניחים תרחיש פסימי (סטופ) כברירת מחדל
-            # שמרנית, כי לא ידוע איזה מהם נגע קודם בפועל בתוך הבר.
-            sl_hit_here = low[exit_i] <= sl_level if is_long else high[exit_i] >= sl_level
-            kind = "sl" if sl_hit_here else "tp"
-            exit_price = _exit_fill(is_long=is_long, kind=kind, level=(sl_level if kind == "sl" else tp_level),
-                                    bar_open=float(open_[exit_i]), bar_close=float(close[exit_i]), slip=x_slip, mode=mode)
-
-        entry_times.append(times[fill_i])
-        exit_times.append(times[exit_i])
-        entry_prices.append(entry_price)
-        exit_prices.append(exit_price)
-        sizes.append(size if is_long else -size)
-        entry_fill_idxs.append(fill_i)
-        exit_idxs.append(exit_i)
-        sl_out.append(sl_level); tp_out.append(tp_level)
-
-        # מדלגים לאירוע-הכניסה הבא *אחרי* שהעסקה הזו נסגרה - בלעדיות (לא
-        # חופפות), בדיוק כמו exclusive_orders=True.
-        i_ptr += 1
-        while i_ptr < n_events and all_idx[i_ptr] <= exit_i:
-            i_ptr += 1
-
-    n_trades = len(entry_prices)
-    entry_prices_arr = np.asarray(entry_prices, dtype=float)
-    exit_prices_arr = np.asarray(exit_prices, dtype=float)
-    sizes_arr = np.asarray(sizes, dtype=float)
-    entry_idx_arr = np.asarray(entry_fill_idxs, dtype=np.int64)
-    exit_idx_arr = np.asarray(exit_idxs, dtype=np.int64)
-
-    # PnL עם size חתום (חיובי=long, שלילי=short) - נוסחה אחת לשני הכיוונים:
-    # ל-short, ירידת מחיר (exit<entry) כפול size שלילי נותנת רווח חיובי, נכון.
-    pnl = (exit_prices_arr - entry_prices_arr) * sizes_arr * multiplier
-    commission_total = float(commission_per_contract) * np.abs(sizes_arr) * 2.0
-    pnl = pnl - commission_total
-
-    return_frac = np.divide(
-        exit_prices_arr - entry_prices_arr, entry_prices_arr,
-        out=np.zeros(n_trades), where=entry_prices_arr != 0,
-    ) * np.sign(sizes_arr)
-
-    # Equity מלא לכל בר (mark-to-market, לא רק ברגע הסגירה) - position_flag
-    # חתום (חיובי=long פתוח, שלילי=short פתוח, 0=שטוח) מ-cumsum של ה-size
-    # החתום בנקודות המילוי/סגירה, אותה טכניקה בדיוק כמו run_fast_sma_crossover_backtest
-    # אבל עם size חתום כדי שהיא תעבוד גם ל-short.
-    position_delta = np.zeros(n)
-    np.add.at(position_delta, entry_idx_arr, sizes_arr)
-    np.add.at(position_delta, exit_idx_arr, -sizes_arr)
-    position_flag = np.cumsum(position_delta)
-
-    entry_price_series = pd.Series(np.nan, index=np.arange(n))
-    entry_price_series.iloc[entry_idx_arr] = entry_prices_arr
-    entry_price_ffilled = entry_price_series.ffill().to_numpy()
-    unrealized = np.where(position_flag != 0,
-                          (close - entry_price_ffilled) * position_flag * multiplier, 0.0)
-
-    realized_pnl_step = np.zeros(n)
-    np.add.at(realized_pnl_step, exit_idx_arr, pnl)
-    realized_pnl_cum = np.cumsum(realized_pnl_step)
-
-    equity_curve = cash + realized_pnl_cum + unrealized
-    running_max = np.maximum.accumulate(equity_curve)
-    drawdown_pct = np.where(running_max > 0, (equity_curve - running_max) / running_max * 100, 0.0)
-    max_dd_pct = float(drawdown_pct.min()) if n else 0.0
-
-    equity_final = cash + float(pnl.sum())
-    return_total_pct = (equity_final - cash) / cash * 100 if cash else 0.0
-
-    first_close = float(close[0]) if n else 0.0
-    last_close = float(close[-1]) if n else 0.0
-    buy_hold_pct = ((last_close - first_close) / first_close * 100) if first_close else 0.0
-
-    trades_df = pd.DataFrame({
-        "EntryTime": pd.to_datetime(entry_times),
-        "ExitTime": pd.to_datetime(exit_times),
-        "EntryPrice": entry_prices_arr,
-        "ExitPrice": exit_prices_arr,
-        "Size": sizes_arr,
-        "PnL": pnl,
-        "ReturnPct": return_frac,
-    })
-    if len(sl_out) == n_trades:
-        trades_df["SL"] = np.asarray(sl_out, dtype=float); trades_df["TP"] = np.asarray(tp_out, dtype=float)
-
-    return {
-        "Equity Final [$]": equity_final,
-        "Return [%]": return_total_pct,
-        "Max. Drawdown [%]": max_dd_pct,
-        "Buy & Hold Return [%]": buy_hold_pct,
-        "Sharpe Ratio": None,
-        "Sortino Ratio": None,
-        "_trades": trades_df,
-    }
+    # סטופ/יעד יחסית לפתיחה הבאה (אומדן הכניסה); המילוי, הפערים, בר-הכניסה וכל אפשרויות
+    # הביצוע המשותפות מטופלים בסימולטור המשותף - אותה אמת כמו ORB וכל השאר.
+    fill = np.minimum(all_idx + 1, n - 1)
+    entry_est = open_[fill]
+    sl = np.where(is_long_arr, entry_est - float(stop_loss_pts), entry_est + float(stop_loss_pts))
+    tp = np.where(is_long_arr, entry_est + float(take_profit_pts), entry_est - float(take_profit_pts))
+    return _simulate_signed_signals(
+        times=times, open_=open_, high=high, low=low, close=close, n=n,
+        sig_idx=all_idx, sig_is_long=is_long_arr, sl_levels=sl, tp_levels=tp,
+        max_exit_idx=None, dedupe_key=None,
+        size=size, slippage_amount=slippage_amount, cash=cash, multiplier=multiplier,
+        commission_per_contract=commission_per_contract, extras=None,
+        exit_slippage_amount=(None if exit_slippage_ticks is None else float(exit_slippage_ticks) * float(tick_size)),
+        fill_mode=fill_mode, tick_size=tick_size, exec_opts=exec_opts,
+    )
 
 
 # ============================================================ fib_golden
@@ -952,92 +834,27 @@ def run_fib_golden_backtest(df: pd.DataFrame, *, cash: float = 100_000.0,
     is_long_arr = is_long_arr[order]
 
     slippage_amount = (float(slippage_ticks) * float(tick_size)) if market_order else 0.0
-    mode = fill_mode if fill_mode in FILL_MODES else "realistic"
-    x_slip = slippage_amount if exit_slippage_ticks is None else float(exit_slippage_ticks) * float(tick_size)
-    if mode == "worst":
-        x_slip *= 2.0
-    tp_pad = float(tick_size) if mode == "worst" else 0.0
-
-    entry_times, exit_times = [], []
-    entry_prices, exit_prices, sizes = [], [], []
-    entry_fill_idxs, exit_idxs = [], []
-    sl_out, tp_out, extra_out = [], [], []
-    used_legs: set = set()   # (pivot_low_idx, pivot_high_idx) - עסקה אחת לכל רגל
-
-    n_events = len(all_idx)
-    i_ptr = 0
-    while i_ptr < n_events:
-        sig_i = int(all_idx[i_ptr])
-        is_long = bool(is_long_arr[i_ptr])
-        leg_key = (int(pl_idx[sig_i]), int(ph_idx[sig_i]), is_long)
-        fill_i = sig_i + 1
-        if fill_i >= n:
-            break
-        if leg_key in used_legs:
-            i_ptr += 1
-            continue
-
-        raw_entry = open_[fill_i]
-        entry_price = raw_entry + slippage_amount if is_long else raw_entry - slippage_amount
-        if is_long:
-            sl_level = float(long_stop_lvl[sig_i])
-            tp_level = float(long_target_lvl[sig_i])
-            if not (sl_level < entry_price < tp_level):
-                i_ptr += 1
-                continue  # הפתיחה כבר מעבר לסטופ/ליעד - אין עסקה הגיונית
-            hit_tp = high[fill_i + 1:] >= tp_level + tp_pad
-            hit_sl = low[fill_i + 1:] <= sl_level
-        else:
-            sl_level = float(short_stop_lvl[sig_i])
-            tp_level = float(short_target_lvl[sig_i])
-            if not (tp_level < entry_price < sl_level):
-                i_ptr += 1
-                continue
-            hit_tp = low[fill_i + 1:] <= tp_level - tp_pad
-            hit_sl = high[fill_i + 1:] >= sl_level
-        hit_any = hit_tp | hit_sl
-
-        if not hit_any.any():
-            exit_i = n - 1
-            exit_price = _exit_fill(is_long=is_long, kind="forced", level=float(close[exit_i]), bar_open=float(open_[exit_i]),
-                                    bar_close=float(close[exit_i]), slip=x_slip, mode=mode)
-        else:
-            rel = int(np.argmax(hit_any))
-            exit_i = fill_i + 1 + rel
-            sl_hit_here = low[exit_i] <= sl_level if is_long else high[exit_i] >= sl_level   # שני הצדדים באותו בר: פסימי
-            kind = "sl" if sl_hit_here else "tp"
-            exit_price = _exit_fill(is_long=is_long, kind=kind, level=(sl_level if kind == "sl" else tp_level),
-                                    bar_open=float(open_[exit_i]), bar_close=float(close[exit_i]), slip=x_slip, mode=mode)
-
-        used_legs.add(leg_key)
-        entry_times.append(times[fill_i])
-        exit_times.append(times[exit_i])
-        entry_prices.append(entry_price)
-        exit_prices.append(exit_price)
-        sizes.append(size if is_long else -size)
-        entry_fill_idxs.append(fill_i)
-        exit_idxs.append(exit_i)
-        sl_out.append(sl_level); tp_out.append(tp_level)
-        # גיאומטריה לגרף: הרגל (מפנה→מפנה) ורמת הכניסה בפיבונאצ'י
-        a_i, b_i = int(pl_idx[sig_i]), int(ph_idx[sig_i])
-        lo_t, hi_t = times[a_i], times[b_i]
-        extra_out.append([
-            {"t": "seg", "x1": str(pd.Timestamp(lo_t)), "y1": float(pl_val[sig_i]), "x2": str(pd.Timestamp(hi_t)), "y2": float(ph_val[sig_i]), "label": "leg"},
-            {"t": "hline", "x1": str(pd.Timestamp(times[min(a_i, b_i)])), "x2": str(pd.Timestamp(times[exit_i])),
-             "y": float(long_entry_lvl[sig_i] if is_long else short_entry_lvl[sig_i]), "label": f"fib {entry_fib:g}"},
+    sig_idx, is_long = all_idx, is_long_arr
+    sl = np.where(is_long, long_stop_lvl[sig_idx], short_stop_lvl[sig_idx]).astype(float)
+    tp = np.where(is_long, long_target_lvl[sig_idx], short_target_lvl[sig_idx]).astype(float)
+    # עסקה אחת לכל רגל (מפנה-נמוך, מפנה-גבוה) ולכל צד - מפתח יחיד לסימולטור
+    dedupe = pl_idx[sig_idx].astype(np.int64) * (n + 1) + ph_idx[sig_idx].astype(np.int64)
+    extras = []
+    for k, si in enumerate(sig_idx):
+        a_i, b_i = int(pl_idx[si]), int(ph_idx[si])
+        extras.append([
+            {"t": "seg", "x1": str(pd.Timestamp(times[a_i])), "y1": float(pl_val[si]), "x2": str(pd.Timestamp(times[b_i])), "y2": float(ph_val[si]), "label": "leg"},
+            {"t": "hline", "x1": str(pd.Timestamp(times[min(a_i, b_i)])), "x2": str(pd.Timestamp(times[min(n - 1, int(si) + 120)])),
+             "y": float(long_entry_lvl[si] if is_long[k] else short_entry_lvl[si]), "label": f"fib {entry_fib:g}"},
         ])
-
-        i_ptr += 1
-        while i_ptr < n_events and all_idx[i_ptr] <= exit_i:
-            i_ptr += 1
-
-    return _finalize_signed_trades(
-        times=times, close=close, n=n, cash=cash, multiplier=multiplier,
-        commission_per_contract=commission_per_contract,
-        entry_times=entry_times, exit_times=exit_times,
-        entry_prices=entry_prices, exit_prices=exit_prices, sizes=sizes,
-        entry_fill_idxs=entry_fill_idxs, exit_idxs=exit_idxs,
-        sl=sl_out, tp=tp_out, extra=extra_out,
+    return _simulate_signed_signals(
+        times=times, open_=open_, high=high, low=low, close=close, n=n,
+        sig_idx=sig_idx, sig_is_long=is_long, sl_levels=sl, tp_levels=tp,
+        max_exit_idx=None, dedupe_key=dedupe,
+        size=size, slippage_amount=slippage_amount, cash=cash, multiplier=multiplier,
+        commission_per_contract=commission_per_contract, extras=extras,
+        exit_slippage_amount=(None if exit_slippage_ticks is None else float(exit_slippage_ticks) * float(tick_size)),
+        fill_mode=fill_mode, tick_size=tick_size, exec_opts=exec_opts,
     )
 
 
@@ -1212,6 +1029,19 @@ def _simulate_signed_signals(*, times, open_, high, low, close, n,
             if extras is not None: extras = [extras[k] for k in kidx]
         # יציאה כפויה לפי שעה (HHMM, שעון ניו-יורק) ו/או אחרי N נרות
         ex_t, ts_bars = int(eo.get("exit_time") or 0), int(eo.get("time_stop_bars") or 0)
+        if ex_t and len(sig_idx):
+            # אות שבר המילוי שלו כבר אחרי שעת היציאה של אותו יום - לא נכנסים בכלל
+            # (אחרת העסקה הייתה נפתחת ונסגרת באותו נר ומשלמת רק עמלה וסליפג')
+            lim = (ex_t // 100) * 60 + ex_t % 100
+            fill_mod = mod_all[np.minimum(sig_idx + 1, n - 1)]
+            late = fill_mod > lim
+            if late.any():
+                kidx = np.flatnonzero(~late)
+                sig_idx, sig_is_long = sig_idx[kidx], sig_is_long[kidx]
+                sl_levels, tp_levels = sl_levels[kidx], tp_levels[kidx]
+                if max_exit_idx is not None: max_exit_idx = np.asarray(max_exit_idx)[kidx]
+                if dedupe_key is not None: dedupe_key = np.asarray(dedupe_key)[kidx]
+                if extras is not None: extras = [extras[k] for k in kidx]
         if (ex_t or ts_bars) and len(sig_idx):
             mx = np.full(len(sig_idx), n - 1, dtype=int) if max_exit_idx is None else np.asarray(max_exit_idx, dtype=int).copy()
             if ex_t:
@@ -1609,6 +1439,7 @@ ALLOW_SHORT = True     # input
 
 
 def _atr(high, low, close, n=14) -> np.ndarray:
+    n = _positive_int("ATR length", n)
     prev_close = np.concatenate([[close[0]], close[:-1]])
     tr = np.maximum(high - low, np.maximum(np.abs(high - prev_close), np.abs(low - prev_close)))
     return pd.Series(tr).ewm(alpha=1 / n, adjust=False).mean().to_numpy()

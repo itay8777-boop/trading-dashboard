@@ -26,6 +26,11 @@
     }
     var saved = null; try { saved = localStorage.getItem(KEY); } catch (e) {}
     apply(saved || "dark");
+    // הכפתור נוצר ע"י Dash אחרי הסקריפט: מסנכרנים את הסמל כשהוא מופיע (QA: סמל שגוי אחרי רענון במצב בהיר)
+    var armIcon = setInterval(function () {
+        var btn = document.getElementById("theme-toggle"); if (!btn) return;
+        clearInterval(armIcon); btn.textContent = document.documentElement.getAttribute("data-theme") === "light" ? "\u2600" : "\u263E";
+    }, 300);
     document.addEventListener("click", function (e) {
         if (!e.target.closest || !e.target.closest("#theme-toggle")) return;
         var next = document.documentElement.getAttribute("data-theme") === "light" ? "dark" : "light";

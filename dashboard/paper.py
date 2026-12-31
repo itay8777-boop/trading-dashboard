@@ -43,7 +43,8 @@ def _save() -> None:
         rows = []
         for s in _sessions.values():
             rows.append({k: v for k, v in s.items() if k != "_stop"})
-        _SESSIONS_PATH.write_text(json.dumps(rows, ensure_ascii=False, default=str), encoding="utf-8")
+        from dashboard.data import atomic_write_text
+        atomic_write_text(_SESSIONS_PATH, json.dumps(rows, ensure_ascii=False, default=str))
     except Exception:
         pass
 

@@ -9,6 +9,7 @@ Strategy Tester (ביצועים, תשואה, עסקאות) ו-Pine Editor (כת�
 from __future__ import annotations
 
 import json
+import math
 import re
 import threading
 import time
@@ -207,8 +208,8 @@ def _load_strategies() -> list[dict]:
 
 
 def _save_strategies(strategies: list[dict]) -> None:
-    with STRATEGIES_FILE.open("w", encoding="utf-8") as f:
-        json.dump({"strategies": strategies}, f, ensure_ascii=False, indent=2)
+    from dashboard.data import atomic_write_text
+    atomic_write_text(STRATEGIES_FILE, json.dumps({"strategies": strategies}, ensure_ascii=False, indent=2) + "\n")
 
 
 def _html(markup: str, **kw):
@@ -358,7 +359,7 @@ def _strategy_inputs_section(code: str):
             control = dcc.Input(
                 id=field_id, type="number", value=value,
                 step=1 if type_name == "int" else "any",
-                className="num-input tiny", debounce=True,
+                className="num-input tiny", debounce=0.5,
             )
         fields.append(html.Div(className=("settings-field param-field" + (" is-bool" if type_name == "bool" else "")), title=name,
                                **{"data-orig": str(value).lower() if type_name == "bool" else f"{value:g}"},
@@ -374,6 +375,27 @@ def _strategy_inputs_section(code: str):
         ]))
     return html.Div(out, className="param-groups")
 
+
+
+def _common_settings(account_value, contracts, multiplier, slippage_ticks, commission, order_type) -> dict:
+    """הגדרות ביצוע משותפות לכל ההרצות, עם גבולות הגיוניים: הון ≥ 1,000, לפחות חוזה אחד,
+    מכפיל חיובי, סליפג' ועמלה לא שליליים. ערך שלילי/ריק מהטופס חוזר לברירת המחדל."""
+    def _num(v, default):
+        try:
+            x = float(v)
+            return x if math.isfinite(x) else default
+        except (TypeError, ValueError):
+            return default
+    cash = _num(account_value, 100_000.0)
+    if cash < 1000: cash = 100_000.0
+    size = max(1.0, float(int(_num(contracts, 1.0))))
+    mult = _num(multiplier, 2.0)
+    if mult <= 0: mult = 2.0
+    return dict(cash=cash, size=size, multiplier=mult,
+                slippage_ticks=max(0.0, _num(slippage_ticks, 0.0)),
+                commission_per_contract=max(0.0, _num(commission, 0.0)),
+                market_order=(order_type != "Limit"),
+                exit_slippage_ticks=float(_R().get("exit_slip", 3)), fill_mode=_R().get("fill_mode", "realistic"))
 
 def _fmt_money(v: float) -> str:
     sign = "-" if v < 0 else ""
@@ -520,7 +542,10 @@ def build_layout() -> html.Div:
         # כ-Input שמפעיל את run_or_switch למטה; הבקטסט עצמו תמיד רץ על כל
         # ההיסטוריה, לא על טווח התצוגה הנוכחי בגרף.
         dcc.Store(id="run-window-store"),
-        dcc.Store(id="last-run-inputs"),     # snapshot of the form/code of the last run (banner "Settings changed")
+        dcc.Store(id="last-run-inputs"),
+        # מצייני "ההגדרות השתנו" של הגרסה הישנה: קיימים כדי שה-callbacks שמוציאים אליהם לא יישברו (הבאנר הוחלף בתג "לא עדכני")
+        html.Div(id="run-inputs-banner", style={"display": "none"}), html.Div(id="run-inputs-banner2", style={"display": "none"}),
+        html.Div(id="run-inputs-warning", style={"display": "none"}), html.Div(id="run-inputs-warning2", style={"display": "none"}),     # snapshot of the form/code of the last run (banner "Settings changed")
         dcc.Store(id="panel-open", data=True),
         dcc.Interval(id="live-interval", interval=LIVE_INTERVAL_MS, n_intervals=0),
 
@@ -1257,6 +1282,18 @@ app = Dash(
 )
 app.layout = build_layout()
 
+
+@app.server.errorhandler(Exception)
+def _api_errors(exc):
+    """נתיבי /api/* מחזירים JSON 400 על קלט לא תקין (epoch ענק, nan, סימבול חסר) במקום דף HTML 500;
+    כל השאר ממשיך כרגיל (Dash מטפל בשגיאות ה-callbacks שלו בעצמו)."""
+    if not flask.request.path.startswith("/api/"):
+        raise exc
+    if isinstance(exc, (ValueError, KeyError, TypeError, OverflowError, NotImplementedError, pd.errors.OutOfBoundsDatetime)):
+        return flask.jsonify({"error": "bad request", "detail": str(exc)[:200]}), 400
+    print(f"[api] {flask.request.path}: {exc!r}", flush=True)
+    return flask.jsonify({"error": "internal", "detail": str(exc)[:200]}), 500
+
 app.clientside_callback(
     """function(p) { if (p && window.__pendingRun) window.__pendingRun(); return window.dash_clientside.no_update; }""",
     Output("pending-run", "data", allow_duplicate=True), Input("pending-run", "data"), prevent_initial_call=True,
@@ -1369,7 +1406,8 @@ def _lod_window_payload(symbol: str, tier: str, center_epoch: int, span: float, 
     # העתיד - ו-fetch_ohlcv (need_tail: anchor > cached_max) היה מפרש את זה
     # כ"תמיד חסר נתונים חדשים", מתחבר בפועל ל-IB בכל בקשת LOD במקום לענות
     # ישירות מהקאש. אין דאטה מעבר לרגע האמיתי בכל מקרה.
-    now = pd.Timestamp.now()
+    from dashboard.data import now_source_naive
+    now = now_source_naive()
     if end_dt > now:
         end_dt = now
 
@@ -2257,18 +2295,18 @@ def run_or_switch(_window_data, result_tab, _prev_n, _next_n, period, custom_fro
               f"symbol={symbol} timeframe={timeframe} "
               f"Backtest running on {len(df_backtest):,} bars from "
               f"{df_backtest.index.min():%Y-%m-%d} to {df_backtest.index.max():%Y-%m-%d}", flush=True)
-        common_kwargs = dict(
-            cash=cash, size=size,
-            multiplier=float(multiplier or 1),
-            slippage_ticks=float(slippage_ticks or 0),
-            commission_per_contract=float(commission_per_contract or 0),
-            market_order=(order_type != "Limit"),
-            exit_slippage_ticks=float(_R().get("exit_slip", 3)), fill_mode=_R().get("fill_mode", "realistic"),
-        )
+        common_kwargs = _common_settings(cash, size, multiplier, slippage_ticks, commission_per_contract, order_type)
         try:
             stats = lab.run_engine(builtin_key, df_backtest, common_kwargs, strategy_overrides)
         except StrategyCompileError as exc:
-            return (no_update, no_update, no_update, str(exc), no_update,
+            # ריצה שנכשלה לא משאירה על המסך את התוצאה של האסטרטגיה הקודמת (ממצא QA D6):
+            # מנקים סיכום/תווית, ומציגים את השגיאה במקום אריחי ה-KPI, עם הכוונה כשאפשר.
+            msg = str(exc)
+            if "RTH" in msg:
+                msg += " · האסטרטגיה צריכה ימי מסחר רגילים שלמים: נסה טיים-פריים 1m או 5m וטווח \"כל ההיסטוריה\"."
+            _R()["last_summary"] = None
+            _R()["last_label"] = f"הריצה נכשלה · {lab.ENGINES[builtin_key]['title']} · {symbol} {timeframe}"
+            return (no_update, html.Div(msg, className="run-error kpi-error"), no_update, msg, no_update,
                     no_update, no_update, no_update, no_update)
         _R()["last"] = (stats, cash, symbol, timeframe)
         _R()["last_range"] = (df_backtest.index[0], df_backtest.index[-1])
@@ -2302,10 +2340,17 @@ def run_or_switch(_window_data, result_tab, _prev_n, _next_n, period, custom_fro
         page = 0
         pag_style, page_info = _trades_pagination_state(result_tab, trade_count, page)
         # אחרי הרצה עוברים אוטומטית ללשונית התוצאות — זה מה שרוצים לראות עכשיו.
+        hints = []
+        eng_tf = lab.ENGINES[builtin_key].get("timeframe")
+        if trade_count == 0 and eng_tf and eng_tf != timeframe:
+            hints.append(f"0 עסקאות: האסטרטגיה מיועדת לנרות {eng_tf}, והריצה הייתה על {timeframe}.")
+        empty = [lab.param_en(k) for k, v in strategy_overrides.items() if v is None]
+        if empty:
+            hints.append("שדות ריקים רצו עם ברירת המחדל: " + ", ".join(empty) + ".")
         return (payload, _key_stats_body(stats, cash, period, custom_from, custom_to),
                 _result_body(result_tab, stats, cash, page=page,
                              period=period, custom_from=custom_from, custom_to=custom_to),
-                "", "tester", page, pag_style, page_info, perf_bar_style)
+                (html.Div(" ".join(hints), className="run-hint") if hints else ""), "tester", page, pag_style, page_info, perf_bar_style)
 
     saved = _R().get("last")
     if not saved:
@@ -2429,12 +2474,12 @@ def run_optimizer(n_clicks, code, symbol, timeframe, account_value, contracts, m
     if p1:
         vals = lab.value_grid(p1_lo, p1_hi, p1_st)
         if not vals:
-            return html.Div("טווח לא תקין לפרמטר 1 (מ- / עד / צעד).", className="run-error"), no_update, ""
+            return html.Div("פרמטר 1: " + lab.grid_error(p1_lo, p1_hi, p1_st), className="run-error"), no_update, ""
         grid[p1] = vals
     if p2 and p2 != p1:
         vals = lab.value_grid(p2_lo, p2_hi, p2_st)
         if not vals:
-            return html.Div("טווח לא תקין לפרמטר 2.", className="run-error"), no_update, ""
+            return html.Div("פרמטר 2: " + lab.grid_error(p2_lo, p2_hi, p2_st), className="run-error"), no_update, ""
         grid[p2] = vals
     if not grid:
         return html.Div("בחר לפחות פרמטר אחד.", className="run-error"), no_update, ""
@@ -2449,10 +2494,7 @@ def run_optimizer(n_clicks, code, symbol, timeframe, account_value, contracts, m
         id_dict.get("name"): (bool(val) if isinstance(val, list) else val)
         for val, id_dict in zip(in_vals, in_ids) if isinstance(id_dict, dict) and id_dict.get("name")
     })
-    common = dict(cash=float(account_value or 100_000), size=float(contracts or 1),
-                  multiplier=float(multiplier or 1), slippage_ticks=float(slippage_ticks or 0),
-                  commission_per_contract=float(commission or 0), market_order=(order_type != "Limit"),
-                  exit_slippage_ticks=float(_R().get("exit_slip", 3)), fill_mode=_R().get("fill_mode", "realistic"))
+    common = _common_settings(account_value, contracts, multiplier, slippage_ticks, commission, order_type)
     res = lab.optimize(key, df, common, overrides, grid)
     rows = res["rows"]
     if not rows:
@@ -2472,7 +2514,9 @@ def run_optimizer(n_clicks, code, symbol, timeframe, account_value, contracts, m
                 html.Td(f"{b['pf']:.2f}"),
                 html.Td(html.Button("החל", id={"type": "opt-apply", "index": i}, n_clicks=0, className="cat-btn")),
             ])))
-    note = (f"{res['n_combos']} שילובים ב-{res['seconds']:.1f} שניות · {symbol} {timeframe} · {range_label} · "
+    extra = (f" · {len(res.get('skipped', []))} שילובים דולגו ({res['skipped'][0][1][:60]})" if res.get("skipped") else "") + \
+            (f" · פרמטר לא מוכר למנוע: {', '.join(res['unknown_params'])}" if res.get("unknown_params") else "")
+    note = (f"{res['n_combos']} שילובים ב-{res['seconds']:.1f} שניות · {symbol} {timeframe} · {range_label}{extra} · "
             f"במדגם {res['in_from']} עד {res['in_to']} · מחוץ למדגם {res['out_from']} עד {res['out_to']}"
             + (" · נחתך ל-400 שילובים, צמצם את הטווח" if res["truncated"] else ""))
     table = html.Table(className="opt-table", children=[html.Thead(html.Tr(header)), html.Tbody(body)])
@@ -2513,7 +2557,7 @@ def apply_optimized(n_clicks_list, store, code):
     idx = trig.get("index")
     if store is None or idx is None or idx >= len(store):
         return no_update, no_update, no_update
-    return lab.apply_inputs_to_code(code, store[idx]), "editor", "הערכים הוחלו בעורך וב-Settings. לחץ Add to chart להרצה מלאה."
+    return lab.apply_inputs_to_code(code, store[idx]), "tester", "הערכים הוחלו בכרטיסי הפרמטרים. לחץ \"הרץ בדיקה\" להרצה מלאה."
 
 
 @callback(
@@ -2578,7 +2622,7 @@ def catalog_action(load_clicks, run_clicks, cur_tf):
     prevent_initial_call=True,
 )
 def refresh_catalog(tab):
-    if tab != "more":
+    if tab != "catalog":
         return no_update
     return _catalog_children()
 
@@ -2604,9 +2648,7 @@ def run_multi_timeframe(n, code, symbol, tfs, account_value, contracts, multipli
     overrides = lab.code_overrides(code)
     overrides.update({d.get("name"): (bool(v) if isinstance(v, list) else v) for v, d in zip(in_vals, in_ids) if isinstance(d, dict) and d.get("name")})
     cash = float(account_value or 100_000); size = float(contracts or 1)
-    common = dict(cash=cash, size=size, multiplier=float(multiplier or 1), slippage_ticks=float(slippage_ticks or 0),
-                  commission_per_contract=float(commission or 0), market_order=(order_type != "Limit"),
-                  exit_slippage_ticks=float(_R().get("exit_slip", 3)), fill_mode=_R().get("fill_mode", "realistic"))
+    common = _common_settings(cash, size, multiplier, slippage_ticks, commission, order_type)
     rows = []
     for tf in [t for t in TIMEFRAME_ORDER if t in (tfs or [])]:
         df = load_full_history(symbol, tf, extended_hours=True)
@@ -2799,10 +2841,7 @@ def run_walk_forward(n_clicks, code, symbol, timeframe, account_value, contracts
     overrides = lab.code_overrides(code)
     overrides.update({id_dict.get("name"): (bool(val) if isinstance(val, list) else val)
                       for val, id_dict in zip(in_vals, in_ids) if isinstance(id_dict, dict) and id_dict.get("name")})
-    common = dict(cash=float(account_value or 100_000), size=float(contracts or 1),
-                  multiplier=float(multiplier or 1), slippage_ticks=float(slippage_ticks or 0),
-                  commission_per_contract=float(commission or 0), market_order=(order_type != "Limit"),
-                  exit_slippage_ticks=float(_R().get("exit_slip", 3)), fill_mode=_R().get("fill_mode", "realistic"))
+    common = _common_settings(account_value, contracts, multiplier, slippage_ticks, commission, order_type)
     wf = lab.walk_forward(key, df, common, overrides, grid, n_windows=int(n_windows or 5), rank_by=rank_by or "net")
     _R()["wf"] = [{"train_from": w["train_from"], "train_to": w["train_to"], "test_from": w["test_from"], "test_to": w["test_to"]}
                       for w in wf["windows"]]
@@ -2829,10 +2868,7 @@ def paper_start(n, code, symbol, timeframe, account_value, contracts, multiplier
     params = lab.code_overrides(code)
     params.update({id_dict.get("name"): (bool(val) if isinstance(val, list) else val)
                    for val, id_dict in zip(in_vals, in_ids) if isinstance(id_dict, dict) and id_dict.get("name")})
-    common = dict(cash=float(account_value or 100_000), size=float(contracts or 1),
-                  multiplier=float(multiplier or 1), slippage_ticks=float(slippage_ticks or 0),
-                  commission_per_contract=float(commission or 0), market_order=(order_type != "Limit"),
-                  exit_slippage_ticks=float(_R().get("exit_slip", 3)), fill_mode=_R().get("fill_mode", "realistic"))
+    common = _common_settings(account_value, contracts, multiplier, slippage_ticks, commission, order_type)
     s = paper.start_session(key=key, symbol=symbol, timeframe=timeframe, params=params, common=common)
     return f"סשן #{s['id']} נפתח ({s['title']} · {s['symbol']} {s['timeframe']}). הבדיקה הראשונה תוך כמה שניות."
 
@@ -3234,11 +3270,18 @@ def save_or_delete_version(n_save, n_del, name, code, in_vals, in_ids, capital, 
                           "saved_at": f"{pd.Timestamp.now():%Y-%m-%d %H:%M}", "saved_by": __import__("getpass").getuser(),
                           "note": (note or "").strip() or None}}
     with _STRATEGIES_LOCK:
-        rest = [s for s in _load_strategies() if s.get("name") != name and s.get("name") not in _BUILTIN_STRATEGY_NAMES]
+        existing = _load_strategies()
+        replaced = any(s.get("name") == name for s in existing)
+        if replaced:   # שומרים את הסימון "מועדף" של הגרסה שמוחלפת
+            prev = next(s for s in existing if s.get("name") == name)
+            entry["settings"]["favorite"] = (prev.get("settings") or {}).get("favorite", False)
+        rest = [s for s in existing if s.get("name") != name and s.get("name") not in _BUILTIN_STRATEGY_NAMES]
         rest.append(entry); rest.sort(key=lambda x: (x.get("name") or "").lower())
         _save_strategies(rest)
     # לא בוחרים את הגרסה בתפריט אחרי השמירה: כך בחירה שלה אחר כך תמיד נחשבת שינוי וטוענת אותה
-    return _version_options(), f"נשמר: \"{name}\" ({lab.ENGINES[lab.engine_key_for_code(saved_code)]['title']}).", None, ""
+    title = lab.ENGINES[lab.engine_key_for_code(saved_code)]['title']
+    msg = f"עודכנה גרסה קיימת: \"{name}\" ({title})." if replaced else f"נשמר: \"{name}\" ({title})."
+    return _version_options(), msg, None, ""
 
 
 @callback(
